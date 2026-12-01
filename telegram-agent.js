@@ -1,0 +1,741 @@
+require("dotenv").config();
+
+const fs = require("fs");
+const path = require("path");
+const readline = require("readline/promises");
+const { stdin, stdout } = require("process");
+const { TelegramClient, Api } = require("teleproto");
+const { getInputChannel, getPeerId } = require("teleproto/Utils");
+const { StringSession } = require("teleproto/sessions");
+const { NewMessage } = require("teleproto/events");
+const {
+  createSourceManagerServer,
+  loadSourceUrls,
+  normalizeSourceUrl,
+  preservePendingSourceUrl,
+  saveSourceUrls,
+  sourceKey,
+} = require("./telegram-source-manager");
+const {
+  addTransliterationDictionaryEntry: addDictionaryEntry,
+  listTransliterationDictionaryEntries: listDictionaryEntries,
+  loadTransliterationDictionary: loadDictionaryFromFile,
+  normalizeArabicWord,
+  parseTransliterationDictionary,
+  removeTransliterationDictionaryEntry: removeDictionaryEntry,
+  updateTransliterationDictionaryEntry: updateDictionaryEntry,
+} = require("./transliteration-dictionary");
+
+const STATE_FILE = path.join(__dirname, "telegram-state.json");
+const SESSION_FILE = path.join(__dirname, ".telegram-session");
+const SOURCE_FILE = path.join(__dirname, "telegram-sources.json");
+const SOURCE_MANAGER_PAGE = path.join(__dirname, "telegram-source-manager.html");
+const SOURCE_MANAGER_CLIENT = path.join(__dirname, "telegram-source-manager-client.js");
+// Maps single Arabic words to their Hebrew-script transliterations and translations.
+const TRANSLITERATION_DICTIONARY_FILE = path.join(__dirname, "transliteration-dictionary.json");
+const ENV_SOURCE_URLS = (process.env.TELEGRAM_SOURCE_URLS || "")
+  .split(",")
+  .map((value) => value.trim())
+  .filter(Boolean);
+const INTERVAL_MINUTES = Number(process.env.TELEGRAM_INTERVAL_MINUTES || 10);
+const SOURCE_MANAGER_PORT = Number(process.env.TELEGRAM_MANAGER_PORT || 8765);
+const LIBRETRANSLATE_URL = (
+  process.env.LIBRETRANSLATE_URL || "http://127.0.0.1:5000"
+).replace(/\/+$/, "");
+const ARABIC_TO_HEBREW = {
+  "ء": "א",
+  "آ": "א",
+  "أ": "א",
+  "ؤ": "א",
+  "إ": "א",
+  "ئ": "א",
+  "ا": "א",
+  "ٱ": "א",
+  "ب": "ב",
+  "ة": "ה",
+  "ت": "ת",
+  "ث": "ת׳",
+  "ج": "ג׳",
+  "ح": "ח",
+  "خ": "ח׳",
+  "د": "ד",
+  "ذ": "ד׳",
+  "ر": "ר",
+  "ز": "ז",
+  "س": "ס",
+  "ش": "ש",
+  "ص": "צ",
+  "ض": "ד׳",
+  "ط": "ט",
+  "ظ": "ז׳",
+  "ع": "ע",
+  "غ": "ע׳",
+  "ف": "פ",
+  "ق": "ק",
+  "ك": "כ",
+  "ل": "ל",
+  "م": "מ",
+  "ن": "נ",
+  "ه": "ה",
+  "و": "ו",
+  "ى": "א",
+  "ي": "י",
+  "پ": "פ",
+  "چ": "צ׳",
+  "ژ": "ז׳",
+  "گ": "ג",
+  "ک": "כ",
+  "ی": "י",
+  "ﷲ": "אללה",
+};
+const ARABIC_VOWELS = {
+  "ً": "ַן",
+  "ٌ": "ֻן",
+  "ٍ": "ִן",
+  "َ": "ַ",
+  "ُ": "ֻ",
+  "ِ": "ִ",
+  "ْ": "",
+  "ٰ": "ָ",
+};
+const HEBREW_FINAL_LETTERS = {
+  כ: "ך",
+  מ: "ם",
+  נ: "ן",
+  פ: "ף",
+  צ: "ץ",
+};
+
+function loadState() {
+  if (!fs.existsSync(STATE_FILE)) {
+    return {
+      pendingItems: [],
+      failedItems: [],
+      seenIds: [],
+    };
+  }
+  try {
+    const state = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+    return {
+      pendingItems: Array.isArray(state.pendingItems) ? state.pendingItems : [],
+      failedItems: Array.isArray(state.failedItems) ? state.failedItems : [],
+      seenIds: Array.isArray(state.seenIds) ? state.seenIds : [],
+    };
+  } catch (error) {
+    throw new Error(`לא ניתן לקרוא את מצב Telegram המקומי: ${error.message}`);
+  }
+}
+
+function saveState(state) {
+  state.seenIds = [...new Set(state.seenIds)].slice(-10000);
+  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), "utf8");
+}
+
+function loadTransliterationDictionary() {
+  return loadDictionaryFromFile(TRANSLITERATION_DICTIONARY_FILE);
+}
+
+function parseTelegramLink(link) {
+  let url;
+  try {
+    url = new URL(link);
+  } catch {
+    throw new Error(`קישור Telegram לא תקין: ${link}`);
+  }
+  if (!["t.me", "www.t.me", "telegram.me", "www.telegram.me"].includes(url.hostname.toLowerCase())) {
+    throw new Error(`הקישור אינו קישור Telegram נתמך: ${link}`);
+  }
+
+  const parts = url.pathname.split("/").filter(Boolean);
+  if (parts[0] === "joinchat" && parts[1]) return { inviteHash: parts[1] };
+  if (parts[0] && parts[0].startsWith("+")) {
+    return { inviteHash: parts[0].slice(1) };
+  }
+  if (parts[0] === "s" && parts[1] && /^[A-Za-z0-9_]{5,}$/.test(parts[1])) {
+    return { username: parts[1] };
+  }
+  if (parts[0] && /^[A-Za-z0-9_]{5,}$/.test(parts[0])) {
+    return { username: parts[0] };
+  }
+  if (parts[0] === "c") {
+    throw new Error("קישור /c/ הוא קישור להודעה פנימית; יש להשתמש בקישור ציבורי או בקישור הזמנה של הקבוצה.");
+  }
+  throw new Error(`הקישור אינו שם משתמש או קישור הצטרפות מוכר: ${link}`);
+}
+
+async function joinTelegramLink(client, link) {
+  const parsed = parseTelegramLink(link);
+  if (parsed.inviteHash) {
+    const invite = await client.invoke(new Api.messages.CheckChatInvite({ hash: parsed.inviteHash }));
+    if (invite.className === "ChatInviteAlready") return invite.chat;
+
+    const joined = await client.invoke(new Api.messages.ImportChatInvite({ hash: parsed.inviteHash }));
+    const chat = joined.chats && joined.chats[0];
+    if (!chat) throw new Error(`Telegram לא החזיר את הקבוצה לאחר הצטרפות: ${link}`);
+    return chat;
+  }
+
+  const entity = await client.getEntity(parsed.username);
+  try {
+    await client.invoke(
+      new Api.channels.JoinChannel({ channel: getInputChannel(entity) })
+    );
+  } catch (error) {
+    if (!String(error.message).includes("USER_ALREADY_PARTICIPANT")) throw error;
+  }
+  return entity;
+}
+
+function groupPendingMessages(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const separator = String(item.id).lastIndexOf(":");
+    const sourceId = item.sourceId || String(item.id).slice(0, separator);
+    const messageId = Number(item.messageId || String(item.id).slice(separator + 1));
+    if (!/^\d+$/.test(sourceId) || !Number.isSafeInteger(messageId) || messageId < 1) {
+      throw new Error(`מזהה הודעת Telegram לא תקין: ${item.id}`);
+    }
+
+    if (!groups.has(sourceId)) groups.set(sourceId, { sourceId, items: [] });
+    groups.get(sourceId).items.push({ ...item, messageId });
+  }
+  return [...groups.values()];
+}
+
+function isInvalidMessageIdError(error) {
+  return /MESSAGE_ID_INVALID|provided message id is invalid/i.test(
+    String(error && error.message ? error.message : error)
+  );
+}
+
+async function translateToHebrew(text) {
+  let response;
+  try {
+    response = await fetch(`${LIBRETRANSLATE_URL}/translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        q: text,
+        source: /\p{Script=Arabic}/u.test(text) ? "ar" : "auto",
+        target: "he",
+        format: "text",
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (error) {
+    throw new Error(`לא ניתן להתחבר ל-LibreTranslate ב-${LIBRETRANSLATE_URL}: ${error.message}`);
+  }
+
+  if (!response.ok) {
+    throw new Error(`LibreTranslate החזיר HTTP ${response.status}.`);
+  }
+
+  const result = await response.json();
+  if (typeof result.translatedText !== "string" || !result.translatedText.trim()) {
+    throw new Error("LibreTranslate לא החזיר תרגום בעברית.");
+  }
+  const translation = result.translatedText.trim();
+  if (!/\p{Script=Hebrew}/u.test(translation)) {
+    throw new Error("LibreTranslate לא החזיר טקסט בעברית; הפריט נשאר בתור לניסיון חוזר.");
+  }
+  return translation;
+}
+
+async function translateWithDictionary(
+  text,
+  dictionary = loadTransliterationDictionary(),
+  translateSegment = translateToHebrew
+) {
+  const tokens = text.match(/[\p{L}\p{M}\u0640]+|[^\p{L}\p{M}\u0640]+/gu) || [];
+  const translatedParts = [];
+  let untranslatedSegment = "";
+
+  async function flushUntranslatedSegment() {
+    if (!untranslatedSegment) return;
+    const leadingWhitespace = untranslatedSegment.match(/^\s*/u)[0];
+    const trailingWhitespace = untranslatedSegment.match(/\s*$/u)[0];
+    const contentEnd = untranslatedSegment.length - trailingWhitespace.length;
+    const content = untranslatedSegment.slice(
+      leadingWhitespace.length,
+      Math.max(leadingWhitespace.length, contentEnd)
+    );
+    if (/\p{L}/u.test(content)) {
+      translatedParts.push(
+        leadingWhitespace + (await translateSegment(content)) + trailingWhitespace
+      );
+    } else {
+      translatedParts.push(untranslatedSegment);
+    }
+    untranslatedSegment = "";
+  }
+
+  for (const token of tokens) {
+    const entry = /\p{Script=Arabic}/u.test(token)
+      ? dictionary.get(normalizeArabicWord(token))
+      : undefined;
+    if (entry && entry.translation) {
+      await flushUntranslatedSegment();
+      translatedParts.push(entry.translation);
+    } else {
+      untranslatedSegment += token;
+    }
+  }
+  await flushUntranslatedSegment();
+  return translatedParts.join("");
+}
+
+function formatHebrewSupplement(transliteration, translation) {
+  const sections = [];
+  if (transliteration) {
+    sections.push(`תעתיק פונטי מקורב לעברית:\n${transliteration}`);
+  }
+  sections.push(`תרגום לעברית:\n${translation}`);
+  return sections.join("\n\n");
+}
+
+function hasHebrewSupplementTranslation(text) {
+  const marker = "תרגום לעברית:\n";
+  const markerIndex = text.lastIndexOf(marker);
+  return markerIndex >= 0 && /\p{Script=Hebrew}/u.test(text.slice(markerIndex + marker.length));
+}
+
+function transliterateArabicToHebrew(text, dictionary = loadTransliterationDictionary()) {
+  if (!/\p{Script=Arabic}/u.test(text)) return "";
+
+  let usedDictionaryCorrection = false;
+  let correctionMarker = "\uE000";
+  while (
+    text.includes(correctionMarker) ||
+    [...dictionary.values()].some((value) =>
+      value.transliteration.includes(correctionMarker)
+    )
+  ) {
+    correctionMarker += "\uE000";
+  }
+  const correctedText = text.replace(
+    /[\p{L}\p{M}\u0640]+/gu,
+    (word) => {
+      if (!/\p{Script=Arabic}/u.test(word)) return word;
+      const correction = dictionary.get(normalizeArabicWord(word));
+      if (correction === undefined) return word;
+      usedDictionaryCorrection = true;
+      return correction.transliteration + correctionMarker;
+    }
+  );
+
+  let result = "";
+  let hasArabicLetter = false;
+  let previousLetter = "";
+  const characters = [...correctedText];
+
+  for (let i = 0; i < characters.length; i++) {
+    const char = characters[i];
+    const next = characters[i + 1];
+    const next2 = characters[i + 2];
+    const next3 = characters[i + 3];
+
+    if (Object.prototype.hasOwnProperty.call(ARABIC_TO_HEBREW, char)) {
+      previousLetter = ARABIC_TO_HEBREW[char];
+      result += previousLetter;
+      hasArabicLetter = true;
+
+      const nextIsArabicLetter = Object.prototype.hasOwnProperty.call(ARABIC_TO_HEBREW, next);
+      const nextHasExplicitVowel = Object.prototype.hasOwnProperty.call(ARABIC_VOWELS, next);
+      if (!nextHasExplicitVowel && next !== "ّ") {
+        if (char === "ا" && (i === 0 || !Object.prototype.hasOwnProperty.call(ARABIC_TO_HEBREW, characters[i - 1]))) {
+          result += "ַ";
+        } else if (char === "ة" && !nextIsArabicLetter) {
+          result += "ָ";
+        } else if (next === "ا" || next === "ى") {
+          result += "ָ";
+          i++;
+        } else if (next === "و" && next2 && Object.prototype.hasOwnProperty.call(ARABIC_TO_HEBREW, next2)) {
+          result += "וּ";
+          i++;
+        } else if (next === "ي") {
+          const diphthong =
+            Object.prototype.hasOwnProperty.call(ARABIC_TO_HEBREW, next2) &&
+            Object.prototype.hasOwnProperty.call(ARABIC_TO_HEBREW, next3);
+          result += diphthong ? "ַי" : "ִי";
+          i++;
+        } else if ((char === "ك" || char === "ه") && next === "م") {
+          result += "ֻ";
+        } else if (nextIsArabicLetter) {
+          result += char === "ل" && characters[i - 1] === "ا" ? "ְ" : "ַ";
+        }
+      }
+    } else if (char === "ّ") {
+      if (previousLetter) result += previousLetter;
+    } else if (Object.prototype.hasOwnProperty.call(ARABIC_VOWELS, char)) {
+      result += ARABIC_VOWELS[char];
+    } else if (char !== "ـ") {
+      result += char;
+      if (!/[\u064B-\u0652\u0670]/u.test(char)) previousLetter = "";
+    }
+  }
+
+  if (!hasArabicLetter && !usedDictionaryCorrection) return "";
+  return result.replace(
+    /([כמנפצ])(\p{M}*)(?=$|[\s\p{P}\p{S}\p{N}])/gu,
+    (_, letter, marks) => HEBREW_FINAL_LETTERS[letter] + marks
+  ).split(correctionMarker).join("");
+}
+
+function chunkText(text, maxLength = 3700) {
+  const chunks = [];
+  for (let i = 0; i < text.length; i += maxLength) chunks.push(text.slice(i, i + maxLength));
+  return chunks.length ? chunks : [text];
+}
+
+function formatCountdown(milliseconds, pendingCount) {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const time = hours
+    ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  const queued = pendingCount === 0 ? "0 messages waiting" : `${pendingCount} message(s) waiting`;
+  return `Next send/check in ${time} | ${queued}`;
+}
+
+async function prompt(question) {
+  const terminal = readline.createInterface({ input: stdin, output: stdout });
+  try {
+    return await terminal.question(question);
+  } finally {
+    terminal.close();
+  }
+}
+
+async function main() {
+  const apiId = Number(process.env.TELEGRAM_API_ID);
+  const apiHash = process.env.TELEGRAM_API_HASH;
+  if (!Number.isInteger(apiId) || apiId <= 0 || !apiHash) {
+    throw new Error("יש להגדיר TELEGRAM_API_ID ו-TELEGRAM_API_HASH בקובץ .env (my.telegram.org).");
+  }
+  if (!Number.isFinite(INTERVAL_MINUTES) || INTERVAL_MINUTES < 1 || INTERVAL_MINUTES > 1440) {
+    throw new Error("TELEGRAM_INTERVAL_MINUTES חייב להיות בין 1 ל-1440.");
+  }
+  if (!Number.isInteger(SOURCE_MANAGER_PORT) || SOURCE_MANAGER_PORT < 1024 || SOURCE_MANAGER_PORT > 65535) {
+    throw new Error("TELEGRAM_MANAGER_PORT חייב להיות מספר בין 1024 ל-65535.");
+  }
+
+  let configuredSourceUrls = loadSourceUrls(SOURCE_FILE, ENV_SOURCE_URLS, parseTelegramLink);
+  const state = loadState();
+  const storedSession = fs.existsSync(SESSION_FILE) ? fs.readFileSync(SESSION_FILE, "utf8").trim() : "";
+  const client = new TelegramClient(new StringSession(storedSession), apiId, apiHash, {
+    connectionRetries: 5,
+  });
+
+  await client.start({
+    phoneNumber: async () => prompt("מספר טלפון Telegram (כולל קידומת מדינה): "),
+    phoneCode: async () => prompt("קוד האימות שנשלח מ-Telegram: "),
+    password: async () => prompt("סיסמת אימות דו-שלבי: "),
+    onError: (error) => console.error("שגיאת התחברות Telegram:", error.message),
+  });
+  fs.writeFileSync(SESSION_FILE, client.session.save(), "utf8");
+
+  const destinationLink = process.env.TELEGRAM_DESTINATION_URL;
+  if (!destinationLink) throw new Error("יש להגדיר TELEGRAM_DESTINATION_URL בקובץ .env.");
+  const destination = await joinTelegramLink(client, destinationLink);
+  const destinationName = destination.title || destination.username || "יעד Telegram";
+  const sourceEntities = new Map();
+  const activeSources = new Map();
+
+  function sourceManagerError(statusCode, message) {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+    return error;
+  }
+
+  function parseManagedSource(value) {
+    try {
+      const link = normalizeSourceUrl(value);
+      return { link, key: sourceKey(link, parseTelegramLink) };
+    } catch (error) {
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+
+  async function subscribeToSource(link, key) {
+    if (activeSources.has(key)) {
+      throw sourceManagerError(409, "הקבוצה כבר נמצאת ברשימת המקורות.");
+    }
+    const source = await joinTelegramLink(client, link);
+    const sourceId = String(source.id);
+    const duplicateEntity = [...activeSources.values()].find(
+      (subscription) => subscription.sourceId === sourceId
+    );
+    if (duplicateEntity) {
+      throw sourceManagerError(409, "הקבוצה כבר נמצאת ברשימת המקורות דרך קישור אחר.");
+    }
+
+    const sourceName = source.title || source.username || link;
+    const eventBuilder = new NewMessage({ chats: [getPeerId(source)], incoming: true });
+    const handler = (event) => {
+      const message = event.message;
+      const id = `${source.id}:${message.id}`;
+      if (
+        state.seenIds.includes(id) ||
+        state.pendingItems.some((item) => item.id === id)
+      ) {
+        return;
+      }
+
+      state.pendingItems.push({
+        id,
+        source: sourceName,
+        sourceId,
+        sourceUrl: link,
+        messageId: message.id,
+        text: message.message || "",
+      });
+      try {
+        saveState(state);
+      } catch (error) {
+        state.pendingItems = state.pendingItems.filter((item) => item.id !== id);
+        console.error("לא ניתן לשמור הודעה חדשה:", error.message);
+      }
+    };
+
+    client.addEventHandler(handler, eventBuilder);
+    const subscription = { key, link, name: sourceName, sourceId, source, handler, eventBuilder };
+    activeSources.set(key, subscription);
+    sourceEntities.set(sourceId, source);
+    console.log(`מאזין: ${sourceName}`);
+    return subscription;
+  }
+
+  async function addManagedSource(value) {
+    const { link, key } = parseManagedSource(value);
+    if (activeSources.has(key)) {
+      throw sourceManagerError(409, "הקבוצה כבר נמצאת ברשימת המקורות.");
+    }
+    const subscription = await subscribeToSource(link, key);
+    const nextUrls = [...configuredSourceUrls, link];
+    try {
+      saveSourceUrls(SOURCE_FILE, nextUrls);
+    } catch (error) {
+      client.removeEventHandler(subscription.handler, subscription.eventBuilder);
+      activeSources.delete(key);
+      throw new Error(`הקבוצה נוספה זמנית אך לא ניתן לשמור את הרשימה: ${error.message}`);
+    }
+    configuredSourceUrls = nextUrls;
+    return { url: link, name: subscription.name };
+  }
+
+  function removeManagedSource(value) {
+    const { key } = parseManagedSource(value);
+    const subscription = activeSources.get(key);
+    if (!subscription) {
+      throw sourceManagerError(404, "הקבוצה אינה נמצאת ברשימת המקורות.");
+    }
+
+    const preservedCount = preservePendingSourceUrl(
+      state.pendingItems,
+      subscription.sourceId,
+      subscription.link
+    );
+    if (preservedCount) {
+      saveState(state);
+    }
+
+    const nextUrls = configuredSourceUrls.filter(
+      (url) => sourceKey(url, parseTelegramLink) !== key
+    );
+    saveSourceUrls(SOURCE_FILE, nextUrls);
+    client.removeEventHandler(subscription.handler, subscription.eventBuilder);
+    activeSources.delete(key);
+    configuredSourceUrls = nextUrls;
+    return { url: subscription.link, name: subscription.name, preservedCount };
+  }
+
+  let sourceMutationQueue = Promise.resolve();
+  function queueSourceMutation(action) {
+    const operation = sourceMutationQueue.then(action);
+    sourceMutationQueue = operation.catch(() => {});
+    return operation;
+  }
+
+  for (const sourceUrl of configuredSourceUrls) {
+    const { link, key } = parseManagedSource(sourceUrl);
+    await subscribeToSource(link, key);
+  }
+
+  const pendingSourceUrls = new Map();
+  for (const item of state.pendingItems) {
+    if (!sourceEntities.has(item.sourceId) && item.sourceUrl) {
+      pendingSourceUrls.set(item.sourceId, item.sourceUrl);
+    }
+  }
+  for (const [sourceId, sourceUrl] of pendingSourceUrls) {
+    const source = await joinTelegramLink(client, sourceUrl);
+    if (String(source.id) !== sourceId) {
+      throw new Error(`מזהה קבוצת המקור של הודעה ממתינה אינו תואם: ${sourceUrl}`);
+    }
+    sourceEntities.set(sourceId, source);
+  }
+
+  const sourceManager = await createSourceManagerServer({
+    port: SOURCE_MANAGER_PORT,
+    pageFile: SOURCE_MANAGER_PAGE,
+    scriptFile: SOURCE_MANAGER_CLIENT,
+    listSources: () =>
+      [...activeSources.values()].map(({ url, name }) => ({ url, name })),
+    addSource: (url) => queueSourceMutation(() => addManagedSource(url)),
+    removeSource: (url) => queueSourceMutation(() => removeManagedSource(url)),
+    listDictionary: () => listDictionaryEntries(TRANSLITERATION_DICTIONARY_FILE),
+    addDictionaryEntry: (entry) =>
+      addDictionaryEntry(TRANSLITERATION_DICTIONARY_FILE, entry),
+    updateDictionaryEntry: (entry) =>
+      updateDictionaryEntry(TRANSLITERATION_DICTIONARY_FILE, entry),
+    removeDictionaryEntry: (word) =>
+      removeDictionaryEntry(TRANSLITERATION_DICTIONARY_FILE, word),
+  });
+  sourceManager.on("error", (error) => {
+    console.error("שרת ניהול הקבוצות נכשל:", error.message);
+  });
+  const managerUrl = `http://127.0.0.1:${sourceManager.address().port}`;
+  console.log(`ניהול קבוצות המקור: ${managerUrl}`);
+  if (!activeSources.size) {
+    console.log("לא מוגדרות קבוצות מקור. הוסף קבוצות דרך הממשק המקומי.");
+  }
+
+  let sending = false;
+  async function forwardPendingMessages() {
+    if (sending || !state.pendingItems.length) return;
+    sending = true;
+    let forwarded = 0;
+    try {
+      for (const group of groupPendingMessages([...state.pendingItems])) {
+        const source = sourceEntities.get(group.sourceId);
+        if (!source) throw new Error(`לא נמצא צ'אט מקור עבור מזהה ${group.sourceId}`);
+
+        for (const item of group.items) {
+          const pendingItem = state.pendingItems.find((queued) => queued.id === item.id);
+          if (!pendingItem) continue;
+
+          let forwardingOriginal = !pendingItem.originalForwarded;
+          try {
+            if (forwardingOriginal) {
+              await client.forwardMessages(destination, {
+                messages: [item.messageId],
+                fromPeer: source,
+              });
+              pendingItem.originalForwarded = true;
+              forwardingOriginal = false;
+              saveState(state);
+            }
+
+            if (item.text && item.text.trim()) {
+              if (!hasHebrewSupplementTranslation(pendingItem.hebrewSupplementText || "")) {
+                const transliteration = transliterateArabicToHebrew(item.text);
+                const translation = await translateWithDictionary(item.text);
+                pendingItem.hebrewSupplementText = formatHebrewSupplement(
+                  transliteration,
+                  translation
+                );
+                pendingItem.hebrewSupplementSentChunks = 0;
+                saveState(state);
+              }
+
+              const chunks = chunkText(pendingItem.hebrewSupplementText);
+              const sentChunks = pendingItem.hebrewSupplementSentChunks || 0;
+              for (let i = sentChunks; i < chunks.length; i++) {
+                await client.sendMessage(destination, { message: chunks[i] });
+                pendingItem.hebrewSupplementSentChunks = i + 1;
+                saveState(state);
+              }
+            }
+
+            state.pendingItems = state.pendingItems.filter((queued) => queued.id !== item.id);
+            state.seenIds.push(item.id);
+            saveState(state);
+            forwarded++;
+          } catch (error) {
+            const context = `מקור "${pendingItem.source || group.sourceId}", הודעה ${item.messageId}`;
+            if (forwardingOriginal && isInvalidMessageIdError(error)) {
+              state.failedItems.push({
+                ...pendingItem,
+                failedAt: new Date().toISOString(),
+                failureReason: error.message,
+              });
+              state.pendingItems = state.pendingItems.filter((queued) => queued.id !== item.id);
+              state.seenIds.push(item.id);
+              saveState(state);
+              console.error(
+                `Telegram דחה את ${context} כמזהה לא תקין; ההודעה נשמרה ברשימת failedItems ולא תועבר שוב: ${error.message}`
+              );
+            } else {
+              console.error(
+                `שליחת ${context} נכשלה; ההודעה נשארה בתור לניסיון חוזר: ${error.message}`
+              );
+            }
+          }
+        }
+      }
+      if (forwarded) {
+        console.log(`הועברו ${forwarded} הודעות מקוריות אל ${destinationName}, עם תעתיק ותרגום לעברית.`);
+      }
+    } catch (error) {
+      console.error("העברת הודעות נכשלה; ההודעות שלא הועברו נשמרו לניסיון חוזר:", error.message);
+    } finally {
+      sending = false;
+    }
+  }
+
+  console.log(`Userbot פעיל. יעביר הודעות מקוריות אל ${destinationName} כל ${INTERVAL_MINUTES} דקות.`);
+  console.log(`מקורות מחוברים: ${activeSources.size}. הודעות חדשות בלבד, כולל מדיה.`);
+  const intervalMs = INTERVAL_MINUTES * 60 * 1000;
+  let nextSendAt = Date.now() + intervalMs;
+  let lastNonInteractiveUpdate = 0;
+  const clearCountdown = () => {
+    if (stdout.isTTY) stdout.write(`\r${" ".repeat(100)}\r`);
+  };
+
+  setInterval(() => {
+    const now = Date.now();
+    if (now >= nextSendAt) {
+      do {
+        nextSendAt += intervalMs;
+      } while (nextSendAt <= now);
+
+      if (state.pendingItems.length) {
+        clearCountdown();
+        forwardPendingMessages().catch((error) =>
+          console.error("העברת הודעות נכשלה:", error.message)
+        );
+      }
+    }
+
+    const line = formatCountdown(nextSendAt - Date.now(), state.pendingItems.length);
+    if (stdout.isTTY) {
+      stdout.write(`\r${line.padEnd(100)}`);
+    } else if (now - lastNonInteractiveUpdate >= 60000) {
+      console.log(line);
+      lastNonInteractiveUpdate = now;
+    }
+  }, 1000);
+}
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  formatCountdown,
+  formatHebrewSupplement,
+  groupPendingMessages,
+  hasHebrewSupplementTranslation,
+  isInvalidMessageIdError,
+  parseTransliterationDictionary,
+  parseTelegramLink,
+  transliterateArabicToHebrew,
+  translateToHebrew,
+  translateWithDictionary,
+};

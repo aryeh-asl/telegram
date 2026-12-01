@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>ניהול קבוצות ומילון Telegram</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Segoe UI", Arial, sans-serif;
+        background: #f4f6fb;
+        color: #172033;
+      }
+      body {
+        max-width: 760px;
+        margin: 40px auto;
+        padding: 0 20px;
+      }
+      main {
+        padding: 28px;
+        border: 1px solid #dfe4ee;
+        border-radius: 16px;
+        background: #fff;
+        box-shadow: 0 12px 32px #17203312;
+      }
+      h1 { margin-top: 0; }
+      p { line-height: 1.6; }
+      form { display: flex; gap: 10px; margin: 24px 0 12px; }
+      input {
+        flex: 1;
+        min-width: 0;
+        padding: 12px;
+        border: 1px solid #bac4d5;
+        border-radius: 8px;
+        font: inherit;
+      }
+      button {
+        padding: 10px 16px;
+        border: 0;
+        border-radius: 8px;
+        background: #315ee8;
+        color: #fff;
+        cursor: pointer;
+        font: inherit;
+      }
+      button:disabled { opacity: 0.6; cursor: wait; }
+      button.remove { background: #a52e3e; }
+      button.edit { background: #58657b; }
+      #status { min-height: 1.6em; }
+      #status.error { color: #a52e3e; }
+      ul { list-style: none; padding: 0; }
+      li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 14px 0;
+        border-top: 1px solid #e8ebf1;
+      }
+      .source-details { min-width: 0; }
+      .source-name { font-weight: 650; }
+      .source-url {
+        display: block;
+        margin-top: 5px;
+        overflow-wrap: anywhere;
+        color: #58657b;
+        direction: ltr;
+        text-align: right;
+      }
+      .tab-list {
+        display: flex;
+        gap: 8px;
+        margin: 22px 0;
+        border-bottom: 1px solid #dfe4ee;
+      }
+      .tab-list button {
+        border-radius: 8px 8px 0 0;
+        background: transparent;
+        color: #315ee8;
+      }
+      .tab-list button[aria-selected="true"] {
+        background: #315ee8;
+        color: #fff;
+      }
+      .dictionary-form {
+        display: grid;
+        gap: 8px;
+        margin-top: 20px;
+      }
+      .dictionary-form label { font-weight: 600; }
+      .dictionary-form input { width: 100%; }
+      .dictionary-actions { display: flex; gap: 10px; }
+      .dictionary-details { min-width: 0; }
+      .dictionary-word { font-weight: 650; }
+      .dictionary-value { display: block; margin-top: 5px; overflow-wrap: anywhere; }
+      .dictionary-actions-inline { display: flex; gap: 8px; }
+      .panel[hidden] { display: none; }
+      @media (max-width: 540px) {
+        body { margin: 20px auto; padding: 0 12px; }
+        main { padding: 20px; }
+        form { flex-direction: column; }
+        li { align-items: flex-start; }
+        .dictionary-actions-inline { flex-direction: column; }
+      }
+    </style>
+    <script src="/telegram-source-manager-client.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>ניהול Telegram</h1>
+      <div class="tab-list" role="tablist" aria-label="אזורי ניהול">
+        <button id="groups-tab" type="button" role="tab" aria-selected="true"
+          aria-controls="groups-panel">קבוצות מקור</button>
+        <button id="dictionary-tab" type="button" role="tab" aria-selected="false"
+          aria-controls="dictionary-panel" tabindex="-1">מילון ערבית–עברית</button>
+      </div>
+
+      <section id="groups-panel" class="panel" role="tabpanel" aria-labelledby="groups-tab">
+        <h2>ניהול קבוצות המקור</h2>
+        <p>הוספת קישור תצטרף לחשבון Telegram לקבוצה ותתחיל להאזין מיד.</p>
+        <p>הדבק קישור ציבורי או קישור הזמנה של Telegram, או הזן @username. קישור להודעה פנימית (/c/...) אינו קישור הצטרפות.</p>
+        <p>הסרה תפסיק את ההאזנה בלבד. החשבון יישאר בקבוצה והודעות שכבר נאספו יישלחו כרגיל.</p>
+        <p>השינויים נשמרים במחשב ונכנסים לתוקף מיד.</p>
+
+        <form id="source-form">
+          <label for="source-url">קישור לקבוצה או לערוץ (אפשר גם @username)</label>
+          <input id="source-url" name="url" type="text" inputmode="url"
+            placeholder="https://t.me/... או @username" autocomplete="url" required>
+          <button id="add-button" type="submit">הוסף קבוצה</button>
+        </form>
+
+        <p id="status" role="status" aria-live="polite"></p>
+        <h3>קבוצות שמנוטרות כרגע</h3>
+        <ul id="source-list"></ul>
+      </section>
+
+      <section id="dictionary-panel" class="panel" role="tabpanel"
+        aria-labelledby="dictionary-tab" hidden>
+        <h2>ניהול המילון</h2>
+        <p>כל ערך הוא מילה אחת בערבית, עם תעתיק מנוקד ותרגום לעברית. השינויים חלים על הודעות שיתורגמו מעתה, ללא הפעלה מחדש.</p>
+
+        <form id="dictionary-form" class="dictionary-form">
+          <input id="dictionary-original-word" type="hidden">
+          <label for="dictionary-word">המילה בערבית</label>
+          <input id="dictionary-word" type="text" dir="rtl" autocomplete="off" required>
+          <label for="dictionary-transliteration">תעתיק עברי מנוקד</label>
+          <input id="dictionary-transliteration" type="text" dir="rtl" autocomplete="off" required>
+          <label for="dictionary-translation">תרגום לעברית</label>
+          <input id="dictionary-translation" type="text" dir="rtl" autocomplete="off" required>
+          <div class="dictionary-actions">
+            <button id="dictionary-save-button" type="submit">הוסף למילון</button>
+            <button id="dictionary-cancel-button" class="edit" type="button" hidden>בטל עריכה</button>
+          </div>
+        </form>
+
+        <p id="dictionary-status" role="status" aria-live="polite"></p>
+        <h3>מילים במילון</h3>
+        <ul id="dictionary-list"></ul>
+      </section>
+    </main>
+  </body>
+</html>

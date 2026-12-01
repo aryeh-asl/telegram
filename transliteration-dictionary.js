@@ -1,0 +1,212 @@
+const fs = require("fs");
+
+function normalizeArabicWord(word) {
+  return word.normalize("NFC").replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/gu, "");
+}
+
+function parseTransliterationDictionary(entries) {
+  if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
+    throw new Error("מילון התעתיק חייב להיות אובייקט JSON של מילה בערבית לפרטים בעברית.");
+  }
+
+  const dictionary = new Map();
+  for (const [word, entry] of Object.entries(entries)) {
+    const normalizedWord = normalizeArabicWord(word);
+    if (
+      !/^[\p{L}\p{M}\u0640]+$/u.test(word) ||
+      !/\p{Script=Arabic}/u.test(word) ||
+      !normalizedWord
+    ) {
+      throw new Error(`מפתח לא תקין במילון התעתיק: "${word}". יש להזין מילה אחת בערבית.`);
+    }
+
+    let transliteration;
+    let translation = "";
+    let hasTranslation = false;
+    if (typeof entry === "string") {
+      transliteration = entry;
+    } else if (
+      entry &&
+      typeof entry === "object" &&
+      !Array.isArray(entry) &&
+      typeof entry.transliteration === "string" &&
+      typeof entry.translation === "string"
+    ) {
+      transliteration = entry.transliteration;
+      translation = entry.translation;
+      hasTranslation = true;
+    } else {
+      throw new Error(`הערך עבור "${word}" חייב לכלול תעתיק בעברית ותרגום לעברית.`);
+    }
+
+    if (
+      typeof transliteration !== "string" ||
+      !transliteration.trim() ||
+      !/\p{Script=Hebrew}/u.test(transliteration) ||
+      /\p{Script=Arabic}/u.test(transliteration)
+    ) {
+      throw new Error(`התעתיק עבור "${word}" חייב להיות טקסט בעברית.`);
+    }
+    if (
+      hasTranslation &&
+      (!translation.trim() ||
+        !/\p{Script=Hebrew}/u.test(translation) ||
+        /\p{Script=Arabic}/u.test(translation))
+    ) {
+      throw new Error(`התרגום עבור "${word}" חייב להיות טקסט בעברית.`);
+    }
+    if (dictionary.has(normalizedWord)) {
+      throw new Error(`יש כמה ערכים לאותה מילה לאחר הסרת ניקוד: "${word}".`);
+    }
+    dictionary.set(normalizedWord, {
+      transliteration: transliteration.trim(),
+      translation: translation.trim(),
+    });
+  }
+  return dictionary;
+}
+
+function readTransliterationDictionaryEntries(filePath) {
+  let contents;
+  try {
+    contents = fs.readFileSync(filePath, "utf8");
+  } catch (error) {
+    throw new Error(`לא ניתן לקרוא את מילון התעתיק: ${error.message}`);
+  }
+
+  let entries;
+  try {
+    entries = JSON.parse(contents);
+  } catch (error) {
+    throw new Error(`קובץ מילון התעתיק אינו JSON תקין: ${error.message}`);
+  }
+  parseTransliterationDictionary(entries);
+  return entries;
+}
+
+function loadTransliterationDictionary(filePath) {
+  return parseTransliterationDictionary(readTransliterationDictionaryEntries(filePath));
+}
+
+function listTransliterationDictionaryEntries(filePath) {
+  const entries = readTransliterationDictionaryEntries(filePath);
+  return Object.entries(entries).map(([word, entry]) => ({
+    word,
+    transliteration: typeof entry === "string" ? entry : entry.transliteration,
+    translation: typeof entry === "string" ? "" : entry.translation,
+  }));
+}
+
+function validateNewEntry(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    const error = new Error("נדרשת רשומת מילון תקינה.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const word = typeof input.word === "string" ? input.word.trim() : "";
+  try {
+    const dictionary = parseTransliterationDictionary({
+      [word]: {
+        transliteration: input.transliteration,
+        translation: input.translation,
+      },
+    });
+    const value = dictionary.get(normalizeArabicWord(word));
+    return {
+      word,
+      transliteration: value.transliteration,
+      translation: value.translation,
+    };
+  } catch (error) {
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+function saveEntries(filePath, entries) {
+  fs.writeFileSync(filePath, `${JSON.stringify(entries, null, 2)}\n`, "utf8");
+}
+
+function addTransliterationDictionaryEntry(filePath, input) {
+  const entry = validateNewEntry(input);
+  const entries = readTransliterationDictionaryEntries(filePath);
+  const dictionary = parseTransliterationDictionary(entries);
+  const normalizedWord = normalizeArabicWord(entry.word);
+  if (dictionary.has(normalizedWord)) {
+    const error = new Error("המילה כבר קיימת במילון.");
+    error.statusCode = 409;
+    throw error;
+  }
+
+  entries[entry.word] = {
+    transliteration: entry.transliteration,
+    translation: entry.translation,
+  };
+  saveEntries(filePath, entries);
+  return entry;
+}
+
+function updateTransliterationDictionaryEntry(filePath, input) {
+  if (!input || typeof input.originalWord !== "string" || !input.originalWord.trim()) {
+    const error = new Error("לא נמסרה המילה המקורית לעריכה.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const originalWord = input.originalWord.trim();
+  const entry = validateNewEntry(input);
+  const entries = readTransliterationDictionaryEntries(filePath);
+  if (!Object.prototype.hasOwnProperty.call(entries, originalWord)) {
+    const error = new Error("המילה לעריכה אינה נמצאת במילון.");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const remainingEntries = { ...entries };
+  delete remainingEntries[originalWord];
+  const remainingDictionary = parseTransliterationDictionary(remainingEntries);
+  if (remainingDictionary.has(normalizeArabicWord(entry.word))) {
+    const error = new Error("המילה כבר קיימת במילון.");
+    error.statusCode = 409;
+    throw error;
+  }
+
+  delete entries[originalWord];
+  entries[entry.word] = {
+    transliteration: entry.transliteration,
+    translation: entry.translation,
+  };
+  saveEntries(filePath, entries);
+  return entry;
+}
+
+function removeTransliterationDictionaryEntry(filePath, word) {
+  if (typeof word !== "string" || !word.trim()) {
+    const error = new Error("יש לציין איזו מילה להסיר מהמילון.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const key = word.trim();
+  const entries = readTransliterationDictionaryEntries(filePath);
+  if (!Object.prototype.hasOwnProperty.call(entries, key)) {
+    const error = new Error("המילה אינה נמצאת במילון.");
+    error.statusCode = 404;
+    throw error;
+  }
+  delete entries[key];
+  saveEntries(filePath, entries);
+  return { word: key };
+}
+
+module.exports = {
+  addTransliterationDictionaryEntry,
+  listTransliterationDictionaryEntries,
+  loadTransliterationDictionary,
+  normalizeArabicWord,
+  parseTransliterationDictionary,
+  readTransliterationDictionaryEntries,
+  removeTransliterationDictionaryEntry,
+  updateTransliterationDictionaryEntry,
+};

@@ -1,0 +1,26 @@
+{
+  "name": "whatsapp-audio-agent",
+  "version": "1.2.0",
+  "description": "Downloads audio files from a WhatsApp group and transcribes them locally (Node only)",
+  "main": "agent.js",
+  "scripts": {
+    "start": "node agent.js",
+    "list": "node agent.js --list",
+    "transcribe": "node transcribe.js",
+    "history": "node agent.js --history",
+    "telegram": "node telegram-agent.js",
+    "test:telegram-source-manager": "node --test test/telegram-source-manager.test.js",
+    "test:telegram-dictionary": "node --test test/transliteration-dictionary.test.js test/transliteration-dictionary-api.test.js"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^3.0.0",
+    "dotenv": "^18.0.10",
+    "ogg-opus-decoder": "^1.6.0",
+    "qrcode-terminal": "^0.12.0",
+    "teleproto": "^1.234.0",
+    "whatsapp-web.js": "^1.34.8"
+  },
+  "optionalDependencies": {
+    "ffmpeg-static": "^5.2.0"
+  }
+}

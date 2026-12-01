@@ -1,0 +1,13 @@
+.env
+telegram-state.json
+telegram-sources.json
+.telegram-session
+.wwebjs_auth/
+.wwebjs_cache/
+.model-cache/
+node_modules/
+.libretranslate-venv/
+downloads/
+WhatsApp.ogg
+WhatsApp.txt
+*.log
