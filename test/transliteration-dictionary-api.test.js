@@ -5,9 +5,12 @@ const path = require("node:path");
 const test = require("node:test");
 const {
   addTransliterationDictionaryEntry,
+  addUnapprovedDictionaryEntry,
+  approveDictionaryEntry,
   listTransliterationDictionaryEntries,
   loadTransliterationDictionary,
   removeTransliterationDictionaryEntry,
+  updateDictionaryTranslation,
   updateTransliterationDictionaryEntry,
 } = require("../transliteration-dictionary");
 
@@ -29,8 +32,8 @@ test("lists legacy and new entries in an editable shape", (t) => {
   });
 
   assert.deepEqual(listTransliterationDictionaryEntries(filePath), [
-    { word: "مرحبا", transliteration: "מַרְחַבָּא", translation: "" },
-    { word: "أهلا", transliteration: "אַהְלַן", translation: "ברוך הבא" },
+    { word: "مرحبا", transliteration: "מַרְחַבָּא", translation: "", approved: true },
+    { word: "أهلا", transliteration: "אַהְלַן", translation: "ברוך הבא", approved: true },
   ]);
 });
 
@@ -57,6 +60,7 @@ test("adds, edits, renames, and removes dictionary entries", (t) => {
   assert.deepEqual(loadTransliterationDictionary(filePath).get("أهلا"), {
     transliteration: "אַהְלַן",
     translation: "ברוך הבא",
+    approved: true,
   });
 
   assert.deepEqual(removeTransliterationDictionaryEntry(filePath, "أهلا"), { word: "أهلا" });
@@ -114,6 +118,44 @@ test("requires a Hebrew translation when a legacy entry is edited", (t) => {
     translation: "שלום",
   });
   assert.deepEqual(listTransliterationDictionaryEntries(filePath), [
-    { word: "مرحبا", transliteration: "מַרְחַבָּא", translation: "שלום" },
+    { word: "مرحبا", transliteration: "מַרְחַבָּא", translation: "שלום", approved: true },
   ]);
+});
+
+test("adds unapproved but active entries, fills missing translation and approves them", (t) => {
+  const filePath = createDictionaryFile(t);
+  assert.equal(addUnapprovedDictionaryEntry(filePath, {
+    word: "خبر",
+    transliteration: "חַ׳בַּר",
+  }), true);
+  assert.deepEqual(loadTransliterationDictionary(filePath).get("خبر"), {
+    transliteration: "חַ׳בַּר",
+    translation: "",
+    approved: false,
+  });
+  assert.equal(updateDictionaryTranslation(filePath, "خبر", "חדשות"), true);
+  assert.equal(approveDictionaryEntry(filePath, "خبر").word, "خبر");
+  assert.equal(listTransliterationDictionaryEntries(filePath)[0].approved, true);
+});
+
+test("keeps an automatically collected entry unapproved when it is edited", (t) => {
+  const filePath = createDictionaryFile(t);
+  addUnapprovedDictionaryEntry(filePath, {
+    word: "خبر",
+    transliteration: "חַ׳בַּר",
+  });
+  updateDictionaryTranslation(filePath, "خبر", "חדשות");
+  updateTransliterationDictionaryEntry(filePath, {
+    originalWord: "خبر",
+    word: "خبر",
+    transliteration: "ח׳בַּר",
+    translation: "ידיעה",
+  });
+
+  assert.deepEqual(listTransliterationDictionaryEntries(filePath)[0], {
+    word: "خبر",
+    transliteration: "ח׳בַּר",
+    translation: "ידיעה",
+    approved: false,
+  });
 });

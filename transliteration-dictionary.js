@@ -23,6 +23,7 @@ function parseTransliterationDictionary(entries) {
     let transliteration;
     let translation = "";
     let hasTranslation = false;
+    let approved = true;
     if (typeof entry === "string") {
       transliteration = entry;
     } else if (
@@ -30,11 +31,13 @@ function parseTransliterationDictionary(entries) {
       typeof entry === "object" &&
       !Array.isArray(entry) &&
       typeof entry.transliteration === "string" &&
-      typeof entry.translation === "string"
+      typeof entry.translation === "string" &&
+      (entry.approved === undefined || typeof entry.approved === "boolean")
     ) {
       transliteration = entry.transliteration;
       translation = entry.translation;
       hasTranslation = true;
+      approved = entry.approved !== false;
     } else {
       throw new Error(`הערך עבור "${word}" חייב לכלול תעתיק בעברית ותרגום לעברית.`);
     }
@@ -49,9 +52,10 @@ function parseTransliterationDictionary(entries) {
     }
     if (
       hasTranslation &&
-      (!translation.trim() ||
-        !/\p{Script=Hebrew}/u.test(translation) ||
-        /\p{Script=Arabic}/u.test(translation))
+      ((approved && !translation.trim()) ||
+        (translation &&
+          (!/\p{Script=Hebrew}/u.test(translation) ||
+            /\p{Script=Arabic}/u.test(translation))))
     ) {
       throw new Error(`התרגום עבור "${word}" חייב להיות טקסט בעברית.`);
     }
@@ -61,6 +65,7 @@ function parseTransliterationDictionary(entries) {
     dictionary.set(normalizedWord, {
       transliteration: transliteration.trim(),
       translation: translation.trim(),
+      approved,
     });
   }
   return dictionary;
@@ -94,6 +99,7 @@ function listTransliterationDictionaryEntries(filePath) {
     word,
     transliteration: typeof entry === "string" ? entry : entry.transliteration,
     translation: typeof entry === "string" ? "" : entry.translation,
+    approved: typeof entry === "string" ? true : entry.approved !== false,
   }));
 }
 
@@ -172,13 +178,121 @@ function updateTransliterationDictionaryEntry(filePath, input) {
     throw error;
   }
 
+  const originalEntry = entries[originalWord];
   delete entries[originalWord];
   entries[entry.word] = {
     transliteration: entry.transliteration,
     translation: entry.translation,
+    ...(typeof originalEntry === "object" && originalEntry.approved === false
+      ? { approved: false }
+      : {}),
   };
   saveEntries(filePath, entries);
   return entry;
+}
+
+function addUnapprovedDictionaryEntry(filePath, input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    const error = new Error("נדרשת רשומת מילון אוטומטית תקינה.");
+    error.statusCode = 400;
+    throw error;
+  }
+  const word = typeof input.word === "string" ? input.word.trim() : "";
+  const transliteration = typeof input.transliteration === "string"
+    ? input.transliteration.trim()
+    : "";
+  try {
+    parseTransliterationDictionary({
+      [word]: {
+        transliteration,
+        translation: "",
+        approved: false,
+      },
+    });
+  } catch (error) {
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const entries = readTransliterationDictionaryEntries(filePath);
+  const dictionary = parseTransliterationDictionary(entries);
+  const key = normalizeArabicWord(word);
+  if (dictionary.has(key)) return false;
+  entries[word] = { transliteration, translation: "", approved: false };
+  saveEntries(filePath, entries);
+  return true;
+}
+
+function updateDictionaryTranslation(filePath, word, translation) {
+  if (
+    typeof translation !== "string" ||
+    !translation.trim() ||
+    !/\p{Script=Hebrew}/u.test(translation) ||
+    /\p{Script=Arabic}/u.test(translation)
+  ) {
+    throw new Error(`התרגום עבור "${word}" חייב להיות טקסט בעברית.`);
+  }
+
+  const entries = readTransliterationDictionaryEntries(filePath);
+  const key = normalizeArabicWord(word);
+  const originalWord = Object.keys(entries).find(
+    (candidate) => normalizeArabicWord(candidate) === key
+  );
+  if (!originalWord) return false;
+
+  const existing = entries[originalWord];
+  if (
+    typeof existing === "object" &&
+    (existing.approved !== false || existing.translation)
+  ) {
+    return false;
+  }
+  if (typeof existing === "string") {
+    entries[originalWord] = {
+      transliteration: existing,
+      translation: translation.trim(),
+    };
+  } else {
+    existing.translation = translation.trim();
+  }
+  saveEntries(filePath, entries);
+  return true;
+}
+
+function approveDictionaryEntry(filePath, word) {
+  if (typeof word !== "string" || !word.trim()) {
+    const error = new Error("יש לציין איזו מילה לאשר.");
+    error.statusCode = 400;
+    throw error;
+  }
+  const entries = readTransliterationDictionaryEntries(filePath);
+  const key = normalizeArabicWord(word.trim());
+  const originalWord = Object.keys(entries).find(
+    (candidate) => normalizeArabicWord(candidate) === key
+  );
+  if (!originalWord) {
+    const error = new Error("המילה אינה נמצאת במילון.");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const current = entries[originalWord];
+  const entry = typeof current === "string"
+    ? { transliteration: current, translation: "", approved: true }
+    : current;
+  if (
+    !entry.translation ||
+    !/\p{Script=Hebrew}/u.test(entry.translation) ||
+    /\p{Script=Arabic}/u.test(entry.translation)
+  ) {
+    const error = new Error("יש להוסיף תרגום תקין בעברית לפני אישור המילה.");
+    error.statusCode = 400;
+    throw error;
+  }
+  entry.approved = true;
+  entries[originalWord] = entry;
+  saveEntries(filePath, entries);
+  return { word: originalWord };
 }
 
 function removeTransliterationDictionaryEntry(filePath, word) {
@@ -202,11 +316,14 @@ function removeTransliterationDictionaryEntry(filePath, word) {
 
 module.exports = {
   addTransliterationDictionaryEntry,
+  addUnapprovedDictionaryEntry,
+  approveDictionaryEntry,
   listTransliterationDictionaryEntries,
   loadTransliterationDictionary,
   normalizeArabicWord,
   parseTransliterationDictionary,
   readTransliterationDictionaryEntries,
   removeTransliterationDictionaryEntry,
+  updateDictionaryTranslation,
   updateTransliterationDictionaryEntry,
 };

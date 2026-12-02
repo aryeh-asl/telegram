@@ -10,7 +10,7 @@
     "history": "node agent.js --history",
     "telegram": "node telegram-agent.js",
     "test:telegram-source-manager": "node --test test/telegram-source-manager.test.js",
-    "test:telegram-dictionary": "node --test test/transliteration-dictionary.test.js test/transliteration-dictionary-api.test.js"
+    "test:telegram-dictionary": "node --test test/transliteration-dictionary.test.js test/transliteration-dictionary-api.test.js test/unknown-dictionary-words.test.js test/dictionary-sort.test.js"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.0.0",

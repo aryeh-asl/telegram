@@ -141,6 +141,7 @@ function createSourceManagerServer({
   port,
   pageFile,
   scriptFile,
+  dictionarySortScriptFile,
   listSources,
   addSource,
   removeSource,
@@ -148,6 +149,7 @@ function createSourceManagerServer({
   addDictionaryEntry,
   updateDictionaryEntry,
   removeDictionaryEntry,
+  approveDictionaryEntry,
 }) {
   const server = http.createServer(async (request, response) => {
     const address = request.socket.remoteAddress;
@@ -182,6 +184,17 @@ function createSourceManagerServer({
       }
       if (request.method === "GET" && pathname === "/telegram-source-manager-client.js") {
         const script = fs.readFileSync(scriptFile, "utf8");
+        response.writeHead(200, {
+          "Cache-Control": "no-store",
+          "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
+          "Content-Type": "application/javascript; charset=utf-8",
+          "X-Content-Type-Options": "nosniff",
+        });
+        response.end(script);
+        return;
+      }
+      if (request.method === "GET" && pathname === "/dictionary-sort.js") {
+        const script = fs.readFileSync(dictionarySortScriptFile, "utf8");
         response.writeHead(200, {
           "Cache-Control": "no-store",
           "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
@@ -240,6 +253,16 @@ function createSourceManagerServer({
         }
         await removeDictionaryEntry(body.word);
         writeJson(response, 200, { removed: true });
+        return;
+      }
+      if (request.method === "POST" && pathname === "/api/dictionary/approve") {
+        if (!hasExpectedOrigin(request, expectedHost)) {
+          writeJson(response, 403, { error: "מקור הבקשה אינו מאושר." });
+          return;
+        }
+        const body = await readJsonBody(request);
+        const entry = await approveDictionaryEntry(body.word);
+        writeJson(response, 200, { entry });
         return;
       }
       writeJson(response, 404, { error: "הדף המבוקש לא נמצא." });

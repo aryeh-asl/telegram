@@ -48,7 +48,7 @@
       button.remove { background: #a52e3e; }
       button.edit { background: #58657b; }
       #status { min-height: 1.6em; }
-      #status.error { color: #a52e3e; }
+      #status.error, #dictionary-status.error { color: #a52e3e; }
       ul { list-style: none; padding: 0; }
       li {
         display: flex;
@@ -93,8 +93,16 @@
       .dictionary-actions { display: flex; gap: 10px; }
       .dictionary-details { min-width: 0; }
       .dictionary-word { font-weight: 650; }
+      .unapproved-marker { direction: ltr; unicode-bidi: isolate; color: #a52e3e; }
       .dictionary-value { display: block; margin-top: 5px; overflow-wrap: anywhere; }
       .dictionary-actions-inline { display: flex; gap: 8px; }
+      .dictionary-sort { display: flex; align-items: center; gap: 10px; margin: 18px 0 8px; }
+      .dictionary-sort select {
+        padding: 8px 10px;
+        border: 1px solid #bac4d5;
+        border-radius: 8px;
+        font: inherit;
+      }
       .panel[hidden] { display: none; }
       @media (max-width: 540px) {
         body { margin: 20px auto; padding: 0 12px; }
@@ -104,6 +112,7 @@
         .dictionary-actions-inline { flex-direction: column; }
       }
     </style>
+    <script src="/dictionary-sort.js" defer></script>
     <script src="/telegram-source-manager-client.js" defer></script>
   </head>
   <body>
@@ -138,7 +147,8 @@
       <section id="dictionary-panel" class="panel" role="tabpanel"
         aria-labelledby="dictionary-tab" hidden>
         <h2>ניהול המילון</h2>
-        <p>כל ערך הוא מילה אחת בערבית, עם תעתיק מנוקד ותרגום לעברית. השינויים חלים על הודעות שיתורגמו מעתה, ללא הפעלה מחדש.</p>
+        <p>כל ערך הוא מילה אחת בערבית, עם תעתיק מנוקד ותרגום לעברית. מילים חדשות מתווספות אוטומטית ונעשה בהן שימוש מיד.</p>
+        <p>* מסמן מילה שנוספה אוטומטית ועדיין לא אושרה. אפשר לערוך אותה ואז ללחוץ על "אשר".</p>
 
         <form id="dictionary-form" class="dictionary-form">
           <input id="dictionary-original-word" type="hidden">
@@ -156,6 +166,13 @@
 
         <p id="dictionary-status" role="status" aria-live="polite"></p>
         <h3>מילים במילון</h3>
+        <div class="dictionary-sort">
+          <label for="dictionary-sort-order">סדר לפי</label>
+          <select id="dictionary-sort-order">
+            <option value="hebrew">תעתיק עברי (א–ב)</option>
+            <option value="arabic">מילה בערבית (أ–ي)</option>
+          </select>
+        </div>
         <ul id="dictionary-list"></ul>
       </section>
     </main>

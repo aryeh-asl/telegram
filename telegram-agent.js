@@ -17,12 +17,15 @@ const {
   sourceKey,
 } = require("./telegram-source-manager");
 const {
+  addUnapprovedDictionaryEntry,
   addTransliterationDictionaryEntry: addDictionaryEntry,
+  approveDictionaryEntry,
   listTransliterationDictionaryEntries: listDictionaryEntries,
   loadTransliterationDictionary: loadDictionaryFromFile,
   normalizeArabicWord,
   parseTransliterationDictionary,
   removeTransliterationDictionaryEntry: removeDictionaryEntry,
+  updateDictionaryTranslation,
   updateTransliterationDictionaryEntry: updateDictionaryEntry,
 } = require("./transliteration-dictionary");
 
@@ -31,6 +34,7 @@ const SESSION_FILE = path.join(__dirname, ".telegram-session");
 const SOURCE_FILE = path.join(__dirname, "telegram-sources.json");
 const SOURCE_MANAGER_PAGE = path.join(__dirname, "telegram-source-manager.html");
 const SOURCE_MANAGER_CLIENT = path.join(__dirname, "telegram-source-manager-client.js");
+const DICTIONARY_SORT_SCRIPT = path.join(__dirname, "dictionary-sort.js");
 // Maps single Arabic words to their Hebrew-script transliterations and translations.
 const TRANSLITERATION_DICTIONARY_FILE = path.join(__dirname, "transliteration-dictionary.json");
 const ENV_SOURCE_URLS = (process.env.TELEGRAM_SOURCE_URLS || "")
@@ -284,6 +288,51 @@ async function translateWithDictionary(
   return translatedParts.join("");
 }
 
+async function collectUnknownDictionaryWords(
+  text,
+  dictionary,
+  {
+    dictionaryFile,
+    translateWord = translateToHebrew,
+    transliterateWord = (word) => transliterateArabicToHebrew(word, dictionary),
+    logger = console,
+  }
+) {
+  const words = text.match(/[\p{L}\p{M}\u0640]+/gu) || [];
+  const unknownWords = new Map();
+  for (const word of words) {
+    if (!/\p{Script=Arabic}/u.test(word)) continue;
+    const key = normalizeArabicWord(word);
+    const entry = dictionary.get(key);
+    if (
+      !key ||
+      unknownWords.has(key) ||
+      (entry && (entry.approved !== false || entry.translation))
+    ) {
+      continue;
+    }
+    unknownWords.set(key, word);
+  }
+
+  for (const word of unknownWords.values()) {
+    try {
+      addUnapprovedDictionaryEntry(dictionaryFile, {
+        word,
+        transliteration: transliterateWord(word),
+      });
+
+      try {
+        const translation = await translateWord(word);
+        updateDictionaryTranslation(dictionaryFile, word, translation);
+      } catch (error) {
+        logger.error(`המילה "${word}" נוספה למילון ללא תרגום מאושר; תרגום אוטומטי נכשל: ${error.message}`);
+      }
+    } catch (error) {
+      logger.error(`לא ניתן להוסיף את המילה "${word}" למילון: ${error.message}`);
+    }
+  }
+}
+
 function formatHebrewSupplement(transliteration, translation) {
   const sections = [];
   if (transliteration) {
@@ -420,7 +469,6 @@ async function main() {
   if (!Number.isInteger(SOURCE_MANAGER_PORT) || SOURCE_MANAGER_PORT < 1024 || SOURCE_MANAGER_PORT > 65535) {
     throw new Error("TELEGRAM_MANAGER_PORT חייב להיות מספר בין 1024 ל-65535.");
   }
-
   let configuredSourceUrls = loadSourceUrls(SOURCE_FILE, ENV_SOURCE_URLS, parseTelegramLink);
   const state = loadState();
   const storedSession = fs.existsSync(SESSION_FILE) ? fs.readFileSync(SESSION_FILE, "utf8").trim() : "";
@@ -442,6 +490,7 @@ async function main() {
   const destinationName = destination.title || destination.username || "יעד Telegram";
   const sourceEntities = new Map();
   const activeSources = new Map();
+  let dictionaryCollectionQueue = Promise.resolve();
 
   function sourceManagerError(statusCode, message) {
     const error = new Error(message);
@@ -497,7 +546,19 @@ async function main() {
       } catch (error) {
         state.pendingItems = state.pendingItems.filter((item) => item.id !== id);
         console.error("לא ניתן לשמור הודעה חדשה:", error.message);
+        return;
       }
+      dictionaryCollectionQueue = dictionaryCollectionQueue
+        .then(() =>
+          collectUnknownDictionaryWords(
+            message.message || "",
+            loadTransliterationDictionary(),
+            { dictionaryFile: TRANSLITERATION_DICTIONARY_FILE }
+          )
+        )
+        .catch((error) =>
+          console.error("עדכון מילים לא מאושרות במילון נכשל:", error.message)
+        );
     };
 
     client.addEventHandler(handler, eventBuilder);
@@ -582,6 +643,7 @@ async function main() {
     port: SOURCE_MANAGER_PORT,
     pageFile: SOURCE_MANAGER_PAGE,
     scriptFile: SOURCE_MANAGER_CLIENT,
+    dictionarySortScriptFile: DICTIONARY_SORT_SCRIPT,
     listSources: () =>
       [...activeSources.values()].map(({ url, name }) => ({ url, name })),
     addSource: (url) => queueSourceMutation(() => addManagedSource(url)),
@@ -593,6 +655,8 @@ async function main() {
       updateDictionaryEntry(TRANSLITERATION_DICTIONARY_FILE, entry),
     removeDictionaryEntry: (word) =>
       removeDictionaryEntry(TRANSLITERATION_DICTIONARY_FILE, word),
+    approveDictionaryEntry: (word) =>
+      approveDictionaryEntry(TRANSLITERATION_DICTIONARY_FILE, word),
   });
   sourceManager.on("error", (error) => {
     console.error("שרת ניהול הקבוצות נכשל:", error.message);
@@ -730,6 +794,7 @@ if (require.main === module) {
 module.exports = {
   formatCountdown,
   formatHebrewSupplement,
+  collectUnknownDictionaryWords,
   groupPendingMessages,
   hasHebrewSupplementTranslation,
   isInvalidMessageIdError,

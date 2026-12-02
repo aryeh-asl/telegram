@@ -1,1 +1,202 @@
-{}
+{
+  "بلدية": {
+    "transliteration": "בַלַדִיהָ",
+    "translation": "עִירִיָה"
+  },
+  "طولكرم": {
+    "transliteration": "טוּלַכַרַם",
+    "translation": "טוּלַכַרַם"
+  },
+  "تنفّذ": {
+    "transliteration": "תַנַפפד׳",
+    "translation": "מבצע"
+  },
+  "أعمال": {
+    "transliteration": "אַעַמָל",
+    "translation": "עבודות"
+  },
+  "إنارة": {
+    "transliteration": "אַנָרַהָ",
+    "translation": "תְאוּרָה"
+  },
+  "دوار": {
+    "transliteration": "דוּאַר",
+    "translation": "סְחַרחוֹרֶת"
+  },
+  "الفردوس": {
+    "transliteration": "אַלְפַרַדוּס",
+    "translation": "גַן עֶדֶן"
+  },
+  "على": {
+    "transliteration": "עַלָ",
+    "translation": "עַל"
+  },
+  "شارع": {
+    "transliteration": "שָרַע",
+    "translation": "רְחוֹב"
+  },
+  "نابلس": {
+    "transliteration": "נָבַלַס",
+    "translation": "העיר שכם"
+  },
+  "مقابل": {
+    "transliteration": "מַקָבַל",
+    "translation": "מוּל"
+  },
+  "ملحمة": {
+    "transliteration": "מַלַחַמַהָ",
+    "translation": "אֶפּוֹס"
+  },
+  "الدعمة": {
+    "transliteration": "אַלְדַעַמַהָ",
+    "translation": "התמיכה"
+  },
+  "ضمن": {
+    "transliteration": "ד׳ַמַן",
+    "translation": "א"
+  },
+  "جهودها": {
+    "transliteration": "ג׳ַהוּדַהָ",
+    "translation": "א"
+  },
+  "لتحسين": {
+    "transliteration": "לַתַחַסִין",
+    "translation": "א"
+  },
+  "المظهر": {
+    "transliteration": "אַלְמַז׳ַהַר",
+    "translation": "א"
+  },
+  "العام": {
+    "transliteration": "אַלְעָם",
+    "translation": "א"
+  },
+  "وتعزيز": {
+    "transliteration": "וַתַעַזִיז",
+    "translation": "א"
+  },
+  "الشوارع": {
+    "transliteration": "אַלְשוּאַרַע",
+    "translation": "א"
+  },
+  "وإضفاء": {
+    "transliteration": "וַאַד׳ַפָא",
+    "translation": "א"
+  },
+  "لمسة": {
+    "transliteration": "לַמַסַהָ",
+    "translation": "א"
+  },
+  "جمالية": {
+    "transliteration": "ג׳ַמָלִיהָ",
+    "translation": "א"
+  },
+  "في": {
+    "transliteration": "פִי",
+    "translation": "א"
+  },
+  "المنطقة": {
+    "transliteration": "אַלְמַנַטַקַהָ",
+    "translation": "א"
+  },
+  "قامت": {
+    "transliteration": "קָמַת",
+    "translation": "א"
+  },
+  "قوات": {
+    "transliteration": "קוּאַת",
+    "translation": "א"
+  },
+  "الاحتلال": {
+    "transliteration": "אַלָחַתַלָל",
+    "translation": "א"
+  },
+  "باقتحام": {
+    "transliteration": "בָקַתַחָם",
+    "translation": "א"
+  },
+  "ضاحية": {
+    "transliteration": "ד׳ָחִיהָ",
+    "translation": "א"
+  },
+  "شويكة": {
+    "transliteration": "שוּיַכַהָ",
+    "translation": "א"
+  },
+  "منذ": {
+    "transliteration": "מַנַד׳",
+    "translation": "א"
+  },
+  "ساعتين": {
+    "transliteration": "סָעַתִין",
+    "translation": "א"
+  },
+  "واعتقلت": {
+    "transliteration": "וָעַתַקַלַת",
+    "translation": "א"
+  },
+  "كل": {
+    "transliteration": "כַל",
+    "translation": "א"
+  },
+  "من": {
+    "transliteration": "מַן",
+    "translation": "א"
+  },
+  "فادي": {
+    "transliteration": "פָדִי",
+    "translation": "א"
+  },
+  "الناقوري": {
+    "transliteration": "אַלְנָקוּרִי",
+    "translation": "א"
+  },
+  "وابنه": {
+    "transliteration": "וָבַנַה",
+    "translation": "א"
+  },
+  "زياد": {
+    "transliteration": "זַיאַד",
+    "translation": "א"
+  },
+  "وعمر": {
+    "transliteration": "וַעַמַר",
+    "translation": "א"
+  },
+  "الزغل": {
+    "transliteration": "אַלְזַע׳ַל",
+    "translation": "א"
+  },
+  "محمود": {
+    "transliteration": "מַחַמוּד",
+    "translation": "א"
+  },
+  "فرج": {
+    "transliteration": "פַרַג׳",
+    "translation": "א"
+  },
+  "الله": {
+    "transliteration": "אַלְלַה",
+    "translation": "א"
+  },
+  "عنهم": {
+    "transliteration": "עַנַהֻם",
+    "translation": "א"
+  },
+  "وفك": {
+    "transliteration": "וַפַך",
+    "translation": "א"
+  },
+  "قيد": {
+    "transliteration": "קִיד",
+    "translation": "א"
+  },
+  "اسرانا": {
+    "transliteration": "אַסַרָןָ",
+    "translation": "א"
+  },
+  "جميعاً": {
+    "transliteration": "ג׳ַמַיעַָן",
+    "translation": "א"
+  }
+}

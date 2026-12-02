@@ -1,6 +1,7 @@
 .env
 telegram-state.json
 telegram-sources.json
+telegram-word-suggestions.json
 .telegram-session
 .wwebjs_auth/
 .wwebjs_cache/

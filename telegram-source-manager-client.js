@@ -12,6 +12,9 @@ const dictionarySaveButton = document.querySelector("#dictionary-save-button");
 const dictionaryCancelButton = document.querySelector("#dictionary-cancel-button");
 const dictionaryStatus = document.querySelector("#dictionary-status");
 const dictionaryList = document.querySelector("#dictionary-list");
+const dictionarySortOrder = document.querySelector("#dictionary-sort-order");
+const dictionarySortStorageKey = "telegram-dictionary-sort-order";
+let currentDictionaryEntries = [];
 
 async function request(path, options) {
   const response = await fetch(path, options);
@@ -164,15 +167,17 @@ async function removeDictionaryEntry(entry) {
 }
 
 function renderDictionary(entries) {
+  currentDictionaryEntries = entries;
+  const sortedEntries = window.sortDictionaryEntries(entries, dictionarySortOrder.value);
   dictionaryList.replaceChildren();
-  if (!entries.length) {
+  if (!sortedEntries.length) {
     const empty = document.createElement("li");
     empty.textContent = "המילון עדיין ריק.";
     dictionaryList.append(empty);
     return;
   }
 
-  for (const entry of entries) {
+  for (const entry of sortedEntries) {
     const item = document.createElement("li");
     const details = document.createElement("div");
     const word = document.createElement("div");
@@ -181,10 +186,18 @@ function renderDictionary(entries) {
     const actions = document.createElement("div");
     const editButton = document.createElement("button");
     const removeButton = document.createElement("button");
+    const approveButton = entry.approved ? null : document.createElement("button");
 
     details.className = "dictionary-details";
     word.className = "dictionary-word";
     word.textContent = entry.word;
+    if (!entry.approved) {
+      const marker = document.createElement("span");
+      marker.className = "unapproved-marker";
+      marker.textContent = " *";
+      marker.setAttribute("aria-label", "עדיין לא אושרה");
+      word.append(marker);
+    }
     transliteration.className = "dictionary-value";
     transliteration.textContent = `תעתיק: ${entry.transliteration}`;
     translation.className = "dictionary-value";
@@ -194,12 +207,21 @@ function renderDictionary(entries) {
     editButton.type = "button";
     editButton.textContent = "ערוך";
     editButton.addEventListener("click", () => editDictionaryEntry(entry));
+    if (approveButton) {
+      approveButton.className = "edit";
+      approveButton.type = "button";
+      approveButton.textContent = "אשר";
+      approveButton.addEventListener("click", () =>
+        approveDictionaryEntry(entry, approveButton)
+      );
+    }
     removeButton.className = "remove";
     removeButton.type = "button";
     removeButton.textContent = "מחק";
     removeButton.addEventListener("click", () => removeDictionaryEntry(entry));
 
     details.append(word, transliteration, translation);
+    if (approveButton) actions.append(approveButton);
     actions.append(editButton, removeButton);
     item.append(details, actions);
     dictionaryList.append(item);
@@ -209,6 +231,41 @@ function renderDictionary(entries) {
 async function refreshDictionary() {
   const result = await request("/api/dictionary");
   renderDictionary(result.entries);
+}
+
+async function approveDictionaryEntry(entry, button) {
+  button.disabled = true;
+  showStatus(dictionaryStatus, `מאשר את "${entry.word}"...`, false);
+  try {
+    await request("/api/dictionary/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: entry.word }),
+    });
+    await refreshDictionary();
+    showStatus(dictionaryStatus, `המילה "${entry.word}" אושרה.`, false);
+  } catch (error) {
+    showStatus(dictionaryStatus, error.message, true);
+    button.disabled = false;
+  }
+}
+
+dictionarySortOrder.addEventListener("change", () => {
+  renderDictionary(currentDictionaryEntries);
+  try {
+    localStorage.setItem(dictionarySortStorageKey, dictionarySortOrder.value);
+  } catch (error) {
+    showStatus(dictionaryStatus, `המיון עודכן, אך לא נשמר בדפדפן: ${error.message}`, true);
+  }
+});
+
+try {
+  const savedSortOrder = localStorage.getItem(dictionarySortStorageKey);
+  if (savedSortOrder === "hebrew" || savedSortOrder === "arabic") {
+    dictionarySortOrder.value = savedSortOrder;
+  }
+} catch (error) {
+  showStatus(dictionaryStatus, `לא ניתן לקרוא את העדפת המיון מהדפדפן: ${error.message}`, true);
 }
 
 dictionaryForm.addEventListener("submit", async (event) => {

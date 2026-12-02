@@ -89,6 +89,7 @@ test("serves the local page and accepts only same-origin source changes", async 
     port: 0,
     pageFile: path.join(__dirname, "..", "telegram-source-manager.html"),
     scriptFile: path.join(__dirname, "..", "telegram-source-manager-client.js"),
+    dictionarySortScriptFile: path.join(__dirname, "..", "dictionary-sort.js"),
     listSources: () => sources,
     addSource: async (url) => {
       const source = { url, name: "Example source" };
@@ -118,6 +119,12 @@ test("serves the local page and accepts only same-origin source changes", async 
     removeDictionaryEntry: async (word) => {
       entries = entries.filter((entry) => entry.word !== word);
     },
+    approveDictionaryEntry: async (word) => {
+      const entry = entries.find((candidate) => candidate.word === word);
+      if (!entry) throw new Error("Dictionary entry not found");
+      entry.approved = true;
+      return { word };
+    },
   });
   t.after(() => new Promise((resolve, reject) => {
     server.close((error) => error ? reject(error) : resolve());
@@ -130,6 +137,7 @@ test("serves the local page and accepts only same-origin source changes", async 
   assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   const pageHtml = await page.text();
   assert.match(pageHtml, /telegram-source-manager-client\.js/);
+  assert.match(pageHtml, /dictionary-sort\.js/);
   assert.match(pageHtml, /מילון ערבית/);
 
   const scriptResponse = await fetch(`${origin}/telegram-source-manager-client.js`);
@@ -137,6 +145,11 @@ test("serves the local page and accepts only same-origin source changes", async 
   const scriptText = await scriptResponse.text();
   assert.match(scriptText, /\/api\/sources/);
   assert.match(scriptText, /\/api\/dictionary/);
+  assert.match(scriptText, /\/api\/dictionary\/approve/);
+
+  const sortScriptResponse = await fetch(`${origin}/dictionary-sort.js`);
+  assert.equal(sortScriptResponse.status, 200);
+  assert.match(await sortScriptResponse.text(), /sortDictionaryEntries/);
 
   const addResponse = await fetch(`${origin}/api/sources`, {
     method: "POST",
@@ -220,4 +233,18 @@ test("serves the local page and accepts only same-origin source changes", async 
   });
   assert.equal(dictionaryDeleteResponse.status, 200);
   assert.equal(entries.length, 0);
+
+  entries.push({
+    word: "خبر",
+    transliteration: "חַ׳בַּר",
+    translation: "חדשות",
+    approved: false,
+  });
+  const approveDictionaryResponse = await fetch(`${origin}/api/dictionary/approve`, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ word: "خبر" }),
+  });
+  assert.equal(approveDictionaryResponse.status, 200);
+  assert.equal(entries[0].approved, true);
 });
