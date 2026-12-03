@@ -10,16 +10,18 @@ const { StringSession } = require("teleproto/sessions");
 const { NewMessage } = require("teleproto/events");
 const {
   createSourceManagerServer,
+  loadIntervalMinutes,
   loadSourceUrls,
   normalizeSourceUrl,
   preservePendingSourceUrl,
+  saveIntervalMinutes,
   saveSourceUrls,
   sourceKey,
 } = require("./telegram-source-manager");
 const {
-  addUnapprovedDictionaryEntry,
-  addTransliterationDictionaryEntry: addDictionaryEntry,
   approveDictionaryEntry,
+  addTransliterationDictionaryEntry: addDictionaryEntry,
+  addUnapprovedDictionaryEntry,
   listTransliterationDictionaryEntries: listDictionaryEntries,
   loadTransliterationDictionary: loadDictionaryFromFile,
   normalizeArabicWord,
@@ -32,8 +34,10 @@ const {
 const STATE_FILE = path.join(__dirname, "telegram-state.json");
 const SESSION_FILE = path.join(__dirname, ".telegram-session");
 const SOURCE_FILE = path.join(__dirname, "telegram-sources.json");
+const SETTINGS_FILE = path.join(__dirname, "telegram-settings.json");
 const SOURCE_MANAGER_PAGE = path.join(__dirname, "telegram-source-manager.html");
 const SOURCE_MANAGER_CLIENT = path.join(__dirname, "telegram-source-manager-client.js");
+const SYSTEM_CONTROL_PORT = Number(process.env.TELEGRAM_CONTROL_PORT || 8764);
 const DICTIONARY_SORT_SCRIPT = path.join(__dirname, "dictionary-sort.js");
 // Maps single Arabic words to their Hebrew-script transliterations and translations.
 const TRANSLITERATION_DICTIONARY_FILE = path.join(__dirname, "transliteration-dictionary.json");
@@ -41,10 +45,10 @@ const ENV_SOURCE_URLS = (process.env.TELEGRAM_SOURCE_URLS || "")
   .split(",")
   .map((value) => value.trim())
   .filter(Boolean);
-const INTERVAL_MINUTES = Number(process.env.TELEGRAM_INTERVAL_MINUTES || 10);
+const DEFAULT_INTERVAL_MINUTES = Number(process.env.TELEGRAM_INTERVAL_MINUTES || 10);
 const SOURCE_MANAGER_PORT = Number(process.env.TELEGRAM_MANAGER_PORT || 8765);
 const LIBRETRANSLATE_URL = (
-  process.env.LIBRETRANSLATE_URL || "http://127.0.0.1:5000"
+  process.env.LIBRETRANSLATE_URL || "http://127.0.0.1:5001"
 ).replace(/\/+$/, "");
 const ARABIC_TO_HEBREW = {
   "ء": "א",
@@ -206,6 +210,10 @@ function groupPendingMessages(items) {
   return [...groups.values()];
 }
 
+function listManagedSources(activeSources) {
+  return [...activeSources.values()].map(({ link, name }) => ({ url: link, name }));
+}
+
 function isInvalidMessageIdError(error) {
   return /MESSAGE_ID_INVALID|provided message id is invalid/i.test(
     String(error && error.message ? error.message : error)
@@ -227,7 +235,13 @@ async function translateToHebrew(text) {
       signal: AbortSignal.timeout(20000),
     });
   } catch (error) {
-    throw new Error(`לא ניתן להתחבר ל-LibreTranslate ב-${LIBRETRANSLATE_URL}: ${error.message}`);
+    const startupHint =
+      LIBRETRANSLATE_URL === "http://127.0.0.1:5001"
+        ? "הפעל את השירות בחלון נפרד באמצעות npm.cmd run libretranslate."
+        : "בדוק ש-LibreTranslate פועל ושהכתובת LIBRETRANSLATE_URL נכונה.";
+    throw new Error(
+      `לא ניתן להתחבר ל-LibreTranslate ב-${LIBRETRANSLATE_URL}: ${error.message}. ${startupHint}`
+    );
   }
 
   if (!response.ok) {
@@ -325,12 +339,32 @@ async function collectUnknownDictionaryWords(
         const translation = await translateWord(word);
         updateDictionaryTranslation(dictionaryFile, word, translation);
       } catch (error) {
-        logger.error(`המילה "${word}" נוספה למילון ללא תרגום מאושר; תרגום אוטומטי נכשל: ${error.message}`);
+        logger.error(
+          `המילה "${word}" נוספה למילון ללא תרגום מאושר; תרגום אוטומטי נכשל: ${error.message}`
+        );
       }
     } catch (error) {
       logger.error(`לא ניתן להוסיף את המילה "${word}" למילון: ${error.message}`);
     }
   }
+}
+
+function getForwardedMessageId(messages) {
+  const messageId = Array.isArray(messages) ? messages[0] && messages[0].id : undefined;
+  if (!Number.isInteger(messageId) || messageId < 1) {
+    throw new Error("Telegram לא החזיר מזהה להודעה שהועברה.");
+  }
+  return messageId;
+}
+
+function sendSupplementReply(client, destination, message, replyToMessageId) {
+  if (!Number.isInteger(replyToMessageId) || replyToMessageId < 1) {
+    throw new Error("לא ניתן להשיב לתרגום בלי מזהה ההודעה המקורית ביעד.");
+  }
+  return client.sendMessage(destination, {
+    message,
+    replyTo: replyToMessageId,
+  });
 }
 
 function formatHebrewSupplement(transliteration, translation) {
@@ -463,12 +497,12 @@ async function main() {
   if (!Number.isInteger(apiId) || apiId <= 0 || !apiHash) {
     throw new Error("יש להגדיר TELEGRAM_API_ID ו-TELEGRAM_API_HASH בקובץ .env (my.telegram.org).");
   }
-  if (!Number.isFinite(INTERVAL_MINUTES) || INTERVAL_MINUTES < 1 || INTERVAL_MINUTES > 1440) {
-    throw new Error("TELEGRAM_INTERVAL_MINUTES חייב להיות בין 1 ל-1440.");
-  }
   if (!Number.isInteger(SOURCE_MANAGER_PORT) || SOURCE_MANAGER_PORT < 1024 || SOURCE_MANAGER_PORT > 65535) {
     throw new Error("TELEGRAM_MANAGER_PORT חייב להיות מספר בין 1024 ל-65535.");
   }
+  let intervalMinutes = loadIntervalMinutes(SETTINGS_FILE, DEFAULT_INTERVAL_MINUTES);
+  let nextSendAt;
+
   let configuredSourceUrls = loadSourceUrls(SOURCE_FILE, ENV_SOURCE_URLS, parseTelegramLink);
   const state = loadState();
   const storedSession = fs.existsSync(SESSION_FILE) ? fs.readFileSync(SESSION_FILE, "utf8").trim() : "";
@@ -639,13 +673,15 @@ async function main() {
     sourceEntities.set(sourceId, source);
   }
 
+  let sending = false;
+  nextSendAt = Date.now() + intervalMinutes * 60 * 1000;
   const sourceManager = await createSourceManagerServer({
     port: SOURCE_MANAGER_PORT,
+    controlPanelPort: SYSTEM_CONTROL_PORT,
     pageFile: SOURCE_MANAGER_PAGE,
     scriptFile: SOURCE_MANAGER_CLIENT,
     dictionarySortScriptFile: DICTIONARY_SORT_SCRIPT,
-    listSources: () =>
-      [...activeSources.values()].map(({ url, name }) => ({ url, name })),
+    listSources: () => listManagedSources(activeSources),
     addSource: (url) => queueSourceMutation(() => addManagedSource(url)),
     removeSource: (url) => queueSourceMutation(() => removeManagedSource(url)),
     listDictionary: () => listDictionaryEntries(TRANSLITERATION_DICTIONARY_FILE),
@@ -657,6 +693,19 @@ async function main() {
       removeDictionaryEntry(TRANSLITERATION_DICTIONARY_FILE, word),
     approveDictionaryEntry: (word) =>
       approveDictionaryEntry(TRANSLITERATION_DICTIONARY_FILE, word),
+    getIntervalMinutes: () => intervalMinutes,
+    getSystemStatus: () => ({
+      pendingCount: state.pendingItems.length,
+      nextSendAt,
+      sending,
+      intervalMinutes,
+    }),
+    updateIntervalMinutes: (value) => {
+      intervalMinutes = saveIntervalMinutes(SETTINGS_FILE, value);
+      nextSendAt = Date.now() + intervalMinutes * 60 * 1000;
+      console.log(`תדירות השליחה עודכנה ל-${intervalMinutes} דקות.`);
+      return intervalMinutes;
+    },
   });
   sourceManager.on("error", (error) => {
     console.error("שרת ניהול הקבוצות נכשל:", error.message);
@@ -667,12 +716,12 @@ async function main() {
     console.log("לא מוגדרות קבוצות מקור. הוסף קבוצות דרך הממשק המקומי.");
   }
 
-  let sending = false;
   async function forwardPendingMessages() {
     if (sending || !state.pendingItems.length) return;
     sending = true;
     let forwarded = 0;
     try {
+      await dictionaryCollectionQueue;
       for (const group of groupPendingMessages([...state.pendingItems])) {
         const source = sourceEntities.get(group.sourceId);
         if (!source) throw new Error(`לא נמצא צ'אט מקור עבור מזהה ${group.sourceId}`);
@@ -681,13 +730,25 @@ async function main() {
           const pendingItem = state.pendingItems.find((queued) => queued.id === item.id);
           if (!pendingItem) continue;
 
-          let forwardingOriginal = !pendingItem.originalForwarded;
+          let forwardingOriginal =
+            !Number.isInteger(pendingItem.originalForwardedMessageId) ||
+            pendingItem.originalForwardedMessageId < 1;
           try {
+            if (item.text && item.text.trim()) {
+              await collectUnknownDictionaryWords(
+                item.text,
+                loadTransliterationDictionary(),
+                { dictionaryFile: TRANSLITERATION_DICTIONARY_FILE }
+              );
+            }
+
             if (forwardingOriginal) {
-              await client.forwardMessages(destination, {
+              const forwardedMessages = await client.forwardMessages(destination, {
                 messages: [item.messageId],
                 fromPeer: source,
               });
+              pendingItem.originalForwardedMessageId =
+                getForwardedMessageId(forwardedMessages);
               pendingItem.originalForwarded = true;
               forwardingOriginal = false;
               saveState(state);
@@ -695,8 +756,9 @@ async function main() {
 
             if (item.text && item.text.trim()) {
               if (!hasHebrewSupplementTranslation(pendingItem.hebrewSupplementText || "")) {
-                const transliteration = transliterateArabicToHebrew(item.text);
-                const translation = await translateWithDictionary(item.text);
+                const dictionary = loadTransliterationDictionary();
+                const transliteration = transliterateArabicToHebrew(item.text, dictionary);
+                const translation = await translateWithDictionary(item.text, dictionary);
                 pendingItem.hebrewSupplementText = formatHebrewSupplement(
                   transliteration,
                   translation
@@ -708,7 +770,12 @@ async function main() {
               const chunks = chunkText(pendingItem.hebrewSupplementText);
               const sentChunks = pendingItem.hebrewSupplementSentChunks || 0;
               for (let i = sentChunks; i < chunks.length; i++) {
-                await client.sendMessage(destination, { message: chunks[i] });
+                await sendSupplementReply(
+                  client,
+                  destination,
+                  chunks[i],
+                  pendingItem.originalForwardedMessageId
+                );
                 pendingItem.hebrewSupplementSentChunks = i + 1;
                 saveState(state);
               }
@@ -750,10 +817,8 @@ async function main() {
     }
   }
 
-  console.log(`Userbot פעיל. יעביר הודעות מקוריות אל ${destinationName} כל ${INTERVAL_MINUTES} דקות.`);
+  console.log(`Userbot פעיל. יעביר הודעות מקוריות אל ${destinationName} כל ${intervalMinutes} דקות.`);
   console.log(`מקורות מחוברים: ${activeSources.size}. הודעות חדשות בלבד, כולל מדיה.`);
-  const intervalMs = INTERVAL_MINUTES * 60 * 1000;
-  let nextSendAt = Date.now() + intervalMs;
   let lastNonInteractiveUpdate = 0;
   const clearCountdown = () => {
     if (stdout.isTTY) stdout.write(`\r${" ".repeat(100)}\r`);
@@ -761,6 +826,7 @@ async function main() {
 
   setInterval(() => {
     const now = Date.now();
+    const intervalMs = intervalMinutes * 60 * 1000;
     if (now >= nextSendAt) {
       do {
         nextSendAt += intervalMs;
@@ -795,12 +861,15 @@ module.exports = {
   formatCountdown,
   formatHebrewSupplement,
   collectUnknownDictionaryWords,
+  getForwardedMessageId,
   groupPendingMessages,
   hasHebrewSupplementTranslation,
   isInvalidMessageIdError,
+  listManagedSources,
   parseTransliterationDictionary,
   parseTelegramLink,
   transliterateArabicToHebrew,
   translateToHebrew,
   translateWithDictionary,
+  sendSupplementReply,
 };

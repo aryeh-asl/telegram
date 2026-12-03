@@ -9,6 +9,10 @@
     "transcribe": "node transcribe.js",
     "history": "node agent.js --history",
     "telegram": "node telegram-agent.js",
+    "telegram:system": "node telegram-control-panel.js",
+    "libretranslate": "\".libretranslate-venv\\Scripts\\libretranslate.exe\" --host 127.0.0.1 --port 5001 --load-only ar,en,he --disable-web-ui",
+    "test:telegram": "node --test test/telegram-agent.test.js test/telegram-source-manager.test.js",
+    "test:telegram-control-panel": "node --test test/telegram-control-panel.test.js",
     "test:telegram-source-manager": "node --test test/telegram-source-manager.test.js",
     "test:telegram-dictionary": "node --test test/transliteration-dictionary.test.js test/transliteration-dictionary-api.test.js test/unknown-dictionary-words.test.js test/dictionary-sort.test.js"
   },

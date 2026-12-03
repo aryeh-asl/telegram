@@ -3,12 +3,17 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { parseTelegramLink: parseAgentTelegramLink } = require("../telegram-agent");
+const {
+  listManagedSources,
+  parseTelegramLink: parseAgentTelegramLink,
+} = require("../telegram-agent");
 const {
   createSourceManagerServer,
+  loadIntervalMinutes,
   loadSourceUrls,
   normalizeSourceUrl,
   preservePendingSourceUrl,
+  saveIntervalMinutes,
 } = require("../telegram-source-manager");
 
 function makeTempDir(t) {
@@ -41,6 +46,15 @@ test("normalizes usernames and Telegram links pasted without a scheme", () => {
   assert.equal(normalizeSourceUrl("t.me/NewsSource"), "https://t.me/NewsSource");
 });
 
+test("lists active sources using their saved links for browser management", () => {
+  const activeSources = new Map([
+    ["source-1", { link: "https://t.me/NewsSource", name: "News source" }],
+  ]);
+  assert.deepEqual(listManagedSources(activeSources), [
+    { url: "https://t.me/NewsSource", name: "News source" },
+  ]);
+});
+
 test("migrates environment links once and removes duplicate usernames", (t) => {
   const directory = makeTempDir(t);
   const configFile = path.join(directory, "sources.json");
@@ -52,6 +66,16 @@ test("migrates environment links once and removes duplicate usernames", (t) => {
 
   assert.deepEqual(sources, ["https://t.me/NewsSource"]);
   assert.deepEqual(JSON.parse(fs.readFileSync(configFile, "utf8")), sources);
+});
+
+test("persists a validated interval and uses the environment value before the first save", (t) => {
+  const directory = makeTempDir(t);
+  const settingsFile = path.join(directory, "settings.json");
+
+  assert.equal(loadIntervalMinutes(settingsFile, 10), 10);
+  assert.equal(saveIntervalMinutes(settingsFile, 1.5), 1.5);
+  assert.equal(loadIntervalMinutes(settingsFile, 10), 1.5);
+  assert.throws(() => saveIntervalMinutes(settingsFile, 0), /בין 1 ל-1440/);
 });
 
 test("reports invalid source configuration instead of replacing it", (t) => {
@@ -83,6 +107,9 @@ test("keeps queued messages and records the source link when removing a source",
 });
 
 test("serves the local page and accepts only same-origin source changes", async (t) => {
+  const directory = makeTempDir(t);
+  const settingsFile = path.join(directory, "settings.json");
+  let intervalMinutes = loadIntervalMinutes(settingsFile, 10);
   let sources = [];
   let entries = [];
   const server = await createSourceManagerServer({
@@ -113,17 +140,29 @@ test("serves the local page and accepts only same-origin source changes", async 
         word: entry.word,
         transliteration: entry.transliteration,
         translation: entry.translation,
+        approved: false,
       };
       return entries[index];
-    },
-    removeDictionaryEntry: async (word) => {
-      entries = entries.filter((entry) => entry.word !== word);
     },
     approveDictionaryEntry: async (word) => {
       const entry = entries.find((candidate) => candidate.word === word);
       if (!entry) throw new Error("Dictionary entry not found");
       entry.approved = true;
       return { word };
+    },
+    removeDictionaryEntry: async (word) => {
+      entries = entries.filter((entry) => entry.word !== word);
+    },
+    getIntervalMinutes: () => intervalMinutes,
+    getSystemStatus: () => ({
+      pendingCount: 2,
+      nextSendAt: 12345,
+      sending: false,
+      intervalMinutes,
+    }),
+    updateIntervalMinutes: (value) => {
+      intervalMinutes = saveIntervalMinutes(settingsFile, value);
+      return intervalMinutes;
     },
   });
   t.after(() => new Promise((resolve, reject) => {
@@ -139,17 +178,29 @@ test("serves the local page and accepts only same-origin source changes", async 
   assert.match(pageHtml, /telegram-source-manager-client\.js/);
   assert.match(pageHtml, /dictionary-sort\.js/);
   assert.match(pageHtml, /מילון ערבית/);
+  assert.match(pageHtml, /dictionary-letter-tabs/);
+  assert.match(pageHtml, /id="settings-form"/);
+  assert.match(pageHtml, /http:\/\/127\.0\.0\.1:8764\//);
+  assert.match(pageHtml, /id="send-countdown"/);
+  assert.match(pageHtml, /id="pending-count"/);
+  assert.match(pageHtml, /grid-template-columns: repeat\(auto-fit, minmax\(42px, 1fr\)\)/);
+  assert.doesNotMatch(pageHtml, /overflow-x:\s*auto/);
 
   const scriptResponse = await fetch(`${origin}/telegram-source-manager-client.js`);
   assert.equal(scriptResponse.status, 200);
   const scriptText = await scriptResponse.text();
   assert.match(scriptText, /\/api\/sources/);
+  assert.match(scriptText, /\/api\/settings/);
+  assert.match(scriptText, /\/api\/status/);
   assert.match(scriptText, /\/api\/dictionary/);
   assert.match(scriptText, /\/api\/dictionary\/approve/);
+  assert.match(scriptText, /מילים בסך הכול, .* מאושרות/);
+  assert.match(scriptText, /selectedTab\.closest\('\[role="tablist"\]'\)/);
+  assert.match(scriptText, /hebrewLetterTransliterations/);
 
-  const sortScriptResponse = await fetch(`${origin}/dictionary-sort.js`);
-  assert.equal(sortScriptResponse.status, 200);
-  assert.match(await sortScriptResponse.text(), /sortDictionaryEntries/);
+  const dictionarySortResponse = await fetch(`${origin}/dictionary-sort.js`);
+  assert.equal(dictionarySortResponse.status, 200);
+  assert.match(await dictionarySortResponse.text(), /sortDictionaryEntries/);
 
   const addResponse = await fetch(`${origin}/api/sources`, {
     method: "POST",
@@ -158,6 +209,44 @@ test("serves the local page and accepts only same-origin source changes", async 
   });
   assert.equal(addResponse.status, 200);
   assert.equal(sources.length, 1);
+
+  const settingsResponse = await fetch(`${origin}/api/settings`);
+  assert.equal(settingsResponse.status, 200);
+  assert.deepEqual(await settingsResponse.json(), { intervalMinutes: 10 });
+
+  const systemStatusResponse = await fetch(`${origin}/api/status`);
+  assert.equal(systemStatusResponse.status, 200);
+  assert.deepEqual(await systemStatusResponse.json(), {
+    pendingCount: 2,
+    nextSendAt: 12345,
+    sending: false,
+    intervalMinutes: 10,
+  });
+
+  const updateSettingsResponse = await fetch(`${origin}/api/settings`, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ intervalMinutes: 5 }),
+  });
+  assert.equal(updateSettingsResponse.status, 200);
+  assert.deepEqual(await updateSettingsResponse.json(), { intervalMinutes: 5 });
+  assert.equal(loadIntervalMinutes(settingsFile, 10), 5);
+
+  const invalidSettingsResponse = await fetch(`${origin}/api/settings`, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ intervalMinutes: 1441 }),
+  });
+  assert.equal(invalidSettingsResponse.status, 400);
+  assert.equal(intervalMinutes, 5);
+
+  const rejectedSettingsResponse = await fetch(`${origin}/api/settings`, {
+    method: "POST",
+    headers: { Origin: "http://example.invalid", "Content-Type": "application/json" },
+    body: JSON.stringify({ intervalMinutes: 2 }),
+  });
+  assert.equal(rejectedSettingsResponse.status, 403);
+  assert.equal(intervalMinutes, 5);
 
   const rejectedResponse = await fetch(`${origin}/api/sources`, {
     method: "POST",
@@ -205,6 +294,26 @@ test("serves the local page and accepts only same-origin source changes", async 
   });
   assert.equal(dictionaryUpdateResponse.status, 200);
   assert.equal(entries[0].word, "أهلا");
+  assert.equal(entries[0].approved, false);
+
+  const dictionaryApproveResponse = await fetch(`${origin}/api/dictionary/approve`, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ word: "أهلا" }),
+  });
+  assert.equal(dictionaryApproveResponse.status, 200);
+  assert.deepEqual(await dictionaryApproveResponse.json(), { entry: { word: "أهلا" } });
+  assert.equal(entries[0].approved, true);
+
+  const rejectedDictionaryApprovalResponse = await fetch(
+    `${origin}/api/dictionary/approve`,
+    {
+      method: "POST",
+      headers: { Origin: "http://example.invalid", "Content-Type": "application/json" },
+      body: JSON.stringify({ word: "أهلا" }),
+    }
+  );
+  assert.equal(rejectedDictionaryApprovalResponse.status, 403);
 
   const rejectedDictionaryResponse = await fetch(`${origin}/api/dictionary`, {
     method: "DELETE",
@@ -233,18 +342,4 @@ test("serves the local page and accepts only same-origin source changes", async 
   });
   assert.equal(dictionaryDeleteResponse.status, 200);
   assert.equal(entries.length, 0);
-
-  entries.push({
-    word: "خبر",
-    transliteration: "חַ׳בַּר",
-    translation: "חדשות",
-    approved: false,
-  });
-  const approveDictionaryResponse = await fetch(`${origin}/api/dictionary/approve`, {
-    method: "POST",
-    headers: { Origin: origin, "Content-Type": "application/json" },
-    body: JSON.stringify({ word: "خبر" }),
-  });
-  assert.equal(approveDictionaryResponse.status, 200);
-  assert.equal(entries[0].approved, true);
 });

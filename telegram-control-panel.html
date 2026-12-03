@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>לוח בקרה — מערכת Telegram</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Segoe UI", Arial, sans-serif;
+        background: #f3f5fa;
+        color: #172033;
+      }
+      * { box-sizing: border-box; }
+      body { max-width: 900px; margin: 36px auto; padding: 0 18px; }
+      main {
+        padding: 28px;
+        border: 1px solid #dfe4ee;
+        border-radius: 16px;
+        background: #fff;
+        box-shadow: 0 12px 32px #17203312;
+      }
+      h1 { margin: 0; }
+      h2 { margin: 0 0 10px; font-size: 1.15rem; }
+      p { line-height: 1.6; }
+      .intro { color: #58657b; margin: 8px 0 22px; }
+      .system-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        padding: 16px;
+        border-radius: 12px;
+        background: #f3f5fa;
+      }
+      button, .button-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 42px;
+        padding: 9px 16px;
+        border: 0;
+        border-radius: 8px;
+        background: #315ee8;
+        color: #fff;
+        cursor: pointer;
+        font: inherit;
+        text-decoration: none;
+      }
+      button.secondary { background: #58657b; }
+      button.danger { background: #a52e3e; }
+      button:disabled { opacity: 0.55; cursor: wait; }
+      .button-link[hidden] { display: none; }
+      .system-message { flex: 1 1 100%; min-height: 1.5em; margin: 0; }
+      .service-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+        gap: 14px;
+        margin: 18px 0;
+      }
+      .service-card, .dictionary-card {
+        padding: 18px;
+        border: 1px solid #dfe4ee;
+        border-radius: 12px;
+      }
+      .service-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .status-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        background: #edf0f5;
+        color: #58657b;
+        font-size: 0.9rem;
+        white-space: nowrap;
+      }
+      .status-badge::before {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: currentColor;
+        content: "";
+      }
+      .status-badge.running { background: #e8f7ed; color: #198044; }
+      .status-badge.starting, .status-badge.authentication { background: #fff5dc; color: #a56500; }
+      .status-badge.error { background: #fff0f0; color: #b42332; }
+      .service-detail { min-height: 3em; margin: 12px 0; color: #58657b; overflow-wrap: anywhere; }
+      .queue-status { min-height: 2em; font-weight: 600; color: #33415c; }
+      .service-error { color: #b42332; }
+      .service-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .dictionary-card { margin-top: 14px; }
+      .dictionary-count { font-size: 1.6rem; font-weight: 700; }
+      .dictionary-count small { font-size: 0.95rem; font-weight: 400; color: #58657b; }
+      .auth-panel {
+        margin-top: 14px;
+        padding: 18px;
+        border: 1px solid #e8cf91;
+        border-radius: 12px;
+        background: #fffaf0;
+      }
+      .auth-panel[hidden] { display: none; }
+      .auth-form { display: flex; flex-wrap: wrap; gap: 10px; }
+      .auth-form input {
+        flex: 1 1 240px;
+        min-width: 0;
+        padding: 11px;
+        border: 1px solid #bac4d5;
+        border-radius: 8px;
+        font: inherit;
+      }
+      .auth-hint { margin: 0 0 12px; }
+      .last-updated { margin: 16px 0 0; color: #758096; font-size: 0.86rem; }
+      @media (max-width: 540px) {
+        body { margin: 16px auto; padding: 0 10px; }
+        main { padding: 18px; }
+        .system-bar { align-items: stretch; }
+        .system-bar button, .service-actions button, .service-actions .button-link { flex: 1; }
+      }
+    </style>
+    <script src="/control-panel.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>לוח בקרה — מערכת Telegram</h1>
+      <p class="intro">הפעל, עצור ובדוק את שירות התרגום, העברת ההודעות והמילון המקומי ממסך אחד.</p>
+
+      <section class="system-bar" aria-label="בקרת מערכת">
+        <button id="start-system" type="button">הפעל את כל המערכת</button>
+        <button id="stop-system" class="danger" type="button">עצור שירותים שהופעלו כאן</button>
+        <p id="system-message" class="system-message" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="service-grid" aria-label="מצב השירותים">
+        <article class="service-card">
+          <div class="service-title">
+            <h2>שירות תרגום חיצוני (LibreTranslate)</h2>
+            <span id="translator-state" class="status-badge">בודק</span>
+          </div>
+          <p id="translator-detail" class="service-detail"></p>
+          <div class="service-actions">
+            <button type="button" data-action="/api/translator/start">הפעל תרגום</button>
+            <button type="button" class="secondary" data-action="/api/translator/stop">עצור תרגום</button>
+          </div>
+        </article>
+
+        <article class="service-card">
+          <div class="service-title">
+            <h2>העברת הודעות Telegram</h2>
+            <span id="telegram-state" class="status-badge">בודק</span>
+          </div>
+          <p id="telegram-detail" class="service-detail"></p>
+          <p id="telegram-queue" class="queue-status"></p>
+          <div class="service-actions">
+            <button type="button" data-action="/api/telegram/start">הפעל העברה</button>
+            <button type="button" class="secondary" data-action="/api/telegram/stop">עצור העברה</button>
+            <a id="manager-link" class="button-link secondary" hidden>פתח ניהול קבוצות ומילון</a>
+          </div>
+        </article>
+      </section>
+
+      <section class="dictionary-card" aria-label="מצב המילון המקומי">
+        <h2>המילון המקומי</h2>
+        <div id="dictionary-count" class="dictionary-count">—</div>
+        <p id="dictionary-detail" class="service-detail"></p>
+      </section>
+
+      <section id="auth-panel" class="auth-panel" hidden>
+        <h2 id="auth-title">נדרשת התחברות ל-Telegram</h2>
+        <p id="auth-hint" class="auth-hint"></p>
+        <form id="auth-form" class="auth-form">
+          <input id="auth-value" autocomplete="off" required>
+          <button id="auth-submit" type="submit">שלח</button>
+        </form>
+        <p id="auth-status" role="status" aria-live="polite"></p>
+      </section>
+
+      <p id="last-updated" class="last-updated"></p>
+    </main>
+  </body>
+</html>

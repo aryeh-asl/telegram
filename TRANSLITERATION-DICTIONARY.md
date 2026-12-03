@@ -11,14 +11,24 @@ Edit `transliteration-dictionary.json` as a JSON object. Each key is one Arabic 
 }
 ```
 
-When a message contains a dictionary word, the bot uses its saved translation for that word and LibreTranslate for the remaining text. Its saved transliteration is used in the phonetic line. Manually entered object entries require both Hebrew fields. Automatically collected, unapproved entries may temporarily have an empty translation if LibreTranslate is unavailable; the message-level translation is then used as a fallback.
+When a message contains a dictionary word, the bot uses its saved translation for that word and LibreTranslate for the remaining text. Its saved transliteration is used in the phonetic line. Both Hebrew fields are required for new object entries.
 
 Arabic vowel marks and tatweel are ignored when matching, so a correction applies whether the source word has vowel marks or not. Matching is for the whole word; add separate entries for different word forms.
 
+Entries with `"approved": false` are still used by the bot and appear with an asterisk in the manager. They may temporarily have an empty translation; edit the entry to add a Hebrew translation, then use **אשר** to approve it. Entries without this field are treated as approved.
+
 The bot reads this file whenever it transliterates or translates a message, so saved edits take effect without restarting it. Existing string entries such as `"مرحبا": "מַרְחַבָּא"` remain supported as transliteration-only entries; update them to the object format to add a translation.
+
+When a new source message contains an Arabic word with no usable dictionary translation, the agent adds it to the dictionary with an automatic Hebrew transliteration and an unapproved marker (`*`), then asks LibreTranslate for a word-level translation. The entry is still used by the bot while it awaits review. If the word-level request fails, its starred entry remains without a translation and is retried when it appears again.
 
 You can also manage entries in the local browser interface: open the manager URL printed in the terminal while the bot is running, then choose **מילון ערבית–עברית**. The interface supports adding, editing, and deleting entries. Edits apply to messages translated after the change; already prepared or sent messages are not rewritten.
 
-When the bot encounters a previously unseen Arabic single word, it immediately adds an active dictionary entry with an automatically generated transliteration and marks it as unapproved. The entry is used at once, even before review. An asterisk (`*`) next to a word in the manager identifies entries that have not been approved. The bot tries to fill in a Hebrew translation using LibreTranslate; if that fails, the word remains active for transliteration and falls back to translating the message normally. Edit the word, transliteration, or translation in the dictionary form, then choose **אשר** on the entry to remove the unapproved mark. Arabic vowel marks and tatweel are ignored when detecting duplicates.
+In the **קבוצות מקור** tab, set the message sending interval in minutes (1–1440). Changes apply immediately and are saved locally in `telegram-settings.json`. Each Hebrew transliteration and translation is sent as a reply to the forwarded source message in the destination chat.
+
+For browser-based system control on Windows, double-click `start-telegram-system.bat`. It opens the local control panel at `http://127.0.0.1:8764/`. Select **הפעל את כל המערכת** to start LibreTranslate and the Telegram forwarder, or start/stop either service separately. The panel shows service readiness, errors, local dictionary counts, the countdown to the next send, and the number of queued messages; it also guides Telegram sign-in in the browser if needed. The dictionary manager link appears when Telegram is ready. The groups/dictionary manager keeps the countdown and queue visible while switching tabs and includes a link back to the control panel. Use **עצור שירותים שהופעלו כאן** to stop processes started by the panel. Keep its command window open while using the panel; closing that window stops the locally managed services. Services that were already running outside the panel are detected but are not stopped by it.
 
 Use the **סדר לפי** selector to sort dictionary entries by Hebrew transliteration or Arabic spelling. The choice is remembered in the browser.
+
+The Telegram control panel is bound to the local computer only. Because browsers cannot start local programs directly, launch the panel once with the batch file; all subsequent service controls are available in the browser.
+
+LibreTranslate is a separate local service and does not start automatically with the Telegram agent. On Windows, run `npm.cmd run libretranslate` in a second terminal and keep it open while the agent is running. It serves only the local API at `127.0.0.1:5001`; the web UI is disabled. The dictionary manager is a separate service on port `8765`. Dictionary words use saved translations first; LibreTranslate is used only for text not covered by the local dictionary. If you use another LibreTranslate server, set `LIBRETRANSLATE_URL` in `.env`.

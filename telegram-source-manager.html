@@ -26,6 +26,44 @@
       }
       h1 { margin-top: 0; }
       p { line-height: 1.6; }
+      .manager-top {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        margin: -28px -28px 20px;
+        padding: 18px 28px 10px;
+        border-bottom: 1px solid #dfe4ee;
+        border-radius: 16px 16px 0 0;
+        background: #fff;
+      }
+      .manager-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .manager-header h1 { margin: 0; }
+      .control-panel-link {
+        display: inline-block;
+        padding: 9px 13px;
+        border-radius: 8px;
+        background: #315ee8;
+        color: #fff;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .send-status {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        margin-top: 14px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: #f3f5fa;
+        color: #33415c;
+      }
+      .send-status strong { color: #172033; }
+      .send-status [hidden] { display: none; }
       form { display: flex; gap: 10px; margin: 24px 0 12px; }
       input {
         flex: 1;
@@ -48,7 +86,7 @@
       button.remove { background: #a52e3e; }
       button.edit { background: #58657b; }
       #status { min-height: 1.6em; }
-      #status.error, #dictionary-status.error { color: #a52e3e; }
+      #status.error { color: #a52e3e; }
       ul { list-style: none; padding: 0; }
       li {
         display: flex;
@@ -91,11 +129,58 @@
       .dictionary-form label { font-weight: 600; }
       .dictionary-form input { width: 100%; }
       .dictionary-actions { display: flex; gap: 10px; }
+      .settings-form {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 10px;
+        max-width: 520px;
+      }
+      .settings-form label { font-weight: 600; }
+      .settings-controls { display: flex; gap: 10px; }
+      .settings-controls input { flex: 1; }
       .dictionary-details { min-width: 0; }
       .dictionary-word { font-weight: 650; }
-      .unapproved-marker { direction: ltr; unicode-bidi: isolate; color: #a52e3e; }
+      .unapproved-marker { color: #b45309; }
       .dictionary-value { display: block; margin-top: 5px; overflow-wrap: anywhere; }
+      .dictionary-word-line {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .dictionary-transliteration { color: #315ee8; }
+      .dictionary-filter-summary { margin: 14px 0 0; }
       .dictionary-actions-inline { display: flex; gap: 8px; }
+      .dictionary-letter-tabs {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(42px, 1fr));
+        gap: 6px;
+        margin: 16px 0 0;
+        padding: 0;
+      }
+      .dictionary-letter-tabs button {
+        min-width: 0;
+        padding: 5px 1px;
+        border: 1px solid #dfe4ee;
+        background: #f4f6fb;
+        color: #315ee8;
+        line-height: 1.2;
+      }
+      .dictionary-letter-tabs button[aria-selected="true"] {
+        border-color: #315ee8;
+        background: #315ee8;
+        color: #fff;
+      }
+      .dictionary-tab-letters {
+        display: flex;
+        align-items: baseline;
+        justify-content: center;
+        gap: 4px;
+        direction: rtl;
+      }
+      .dictionary-tab-hebrew { font-size: 0.85em; white-space: nowrap; }
+      .dictionary-tab-count { display: block; margin-top: 3px; font-size: 0.7em; }
+      .dictionary-list-panel { min-height: 2em; }
       .dictionary-sort { display: flex; align-items: center; gap: 10px; margin: 18px 0 8px; }
       .dictionary-sort select {
         padding: 8px 10px;
@@ -107,7 +192,10 @@
       @media (max-width: 540px) {
         body { margin: 20px auto; padding: 0 12px; }
         main { padding: 20px; }
+        .manager-top { margin: -20px -20px 16px; padding: 14px 20px 8px; }
+        .manager-header { align-items: flex-start; flex-direction: column; }
         form { flex-direction: column; }
+        .settings-controls { flex-direction: column; }
         li { align-items: flex-start; }
         .dictionary-actions-inline { flex-direction: column; }
       }
@@ -117,7 +205,18 @@
   </head>
   <body>
     <main>
-      <h1>ניהול Telegram</h1>
+      <div class="manager-top">
+        <div class="manager-header">
+          <h1>ניהול Telegram</h1>
+          <a class="control-panel-link" href="http://127.0.0.1:__TELEGRAM_CONTROL_PORT__/"
+            target="_blank" rel="noopener noreferrer">חזרה ללוח הבקרה</a>
+        </div>
+        <section class="send-status" aria-label="תזמון שליחת הודעות">
+          <span><strong>השליחה הבאה בעוד:</strong> <span id="send-countdown">בודק...</span></span>
+          <span><strong>הודעות הממתינות לשליחה:</strong> <span id="pending-count">בודק...</span></span>
+          <span id="sending-indicator" hidden>מתבצעת שליחה כרגע</span>
+        </section>
+      </div>
       <div class="tab-list" role="tablist" aria-label="אזורי ניהול">
         <button id="groups-tab" type="button" role="tab" aria-selected="true"
           aria-controls="groups-panel">קבוצות מקור</button>
@@ -131,6 +230,16 @@
         <p>הדבק קישור ציבורי או קישור הזמנה של Telegram, או הזן @username. קישור להודעה פנימית (/c/...) אינו קישור הצטרפות.</p>
         <p>הסרה תפסיק את ההאזנה בלבד. החשבון יישאר בקבוצה והודעות שכבר נאספו יישלחו כרגיל.</p>
         <p>השינויים נשמרים במחשב ונכנסים לתוקף מיד.</p>
+
+        <form id="settings-form" class="settings-form">
+          <label for="interval-minutes">תדירות שליחת הודעות (בדקות, 1–1440)</label>
+          <div class="settings-controls">
+            <input id="interval-minutes" name="intervalMinutes" type="number"
+              min="1" max="1440" step="any" required>
+            <button id="settings-save-button" type="submit">שמור תדירות</button>
+          </div>
+        </form>
+        <p id="settings-status" role="status" aria-live="polite"></p>
 
         <form id="source-form">
           <label for="source-url">קישור לקבוצה או לערוץ (אפשר גם @username)</label>
@@ -147,8 +256,8 @@
       <section id="dictionary-panel" class="panel" role="tabpanel"
         aria-labelledby="dictionary-tab" hidden>
         <h2>ניהול המילון</h2>
-        <p>כל ערך הוא מילה אחת בערבית, עם תעתיק מנוקד ותרגום לעברית. מילים חדשות מתווספות אוטומטית ונעשה בהן שימוש מיד.</p>
-        <p>* מסמן מילה שנוספה אוטומטית ועדיין לא אושרה. אפשר לערוך אותה ואז ללחוץ על "אשר".</p>
+        <p>כל ערך הוא מילה אחת בערבית, עם תעתיק מנוקד ותרגום לעברית. השינויים חלים על הודעות שיתורגמו מעתה, ללא הפעלה מחדש.</p>
+        <p>כוכבית (*) מסמנת ערך שעדיין לא אושר. אפשר לאשר אותו לאחר בדיקה.</p>
 
         <form id="dictionary-form" class="dictionary-form">
           <input id="dictionary-original-word" type="hidden">
@@ -166,6 +275,7 @@
 
         <p id="dictionary-status" role="status" aria-live="polite"></p>
         <h3>מילים במילון</h3>
+        <p>בכל לשונית: מספר המילים הכולל / מספר המילים המאושרות.</p>
         <div class="dictionary-sort">
           <label for="dictionary-sort-order">סדר לפי</label>
           <select id="dictionary-sort-order">
@@ -173,7 +283,13 @@
             <option value="arabic">מילה בערבית (أ–ي)</option>
           </select>
         </div>
-        <ul id="dictionary-list"></ul>
+        <div id="dictionary-letter-tabs" class="dictionary-letter-tabs" role="tablist"
+          aria-label="סינון מילים לפי האות הראשונה"></div>
+        <div id="dictionary-list-panel" class="dictionary-list-panel" role="tabpanel"
+          aria-live="polite" tabindex="0">
+          <h4 id="dictionary-filter-summary" class="dictionary-filter-summary"></h4>
+          <ul id="dictionary-list"></ul>
+        </div>
       </section>
     </main>
   </body>

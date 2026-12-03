@@ -24,7 +24,7 @@ function createDictionaryFile(t, entries = {}) {
   return filePath;
 }
 
-test("adds unseen words to the active dictionary and translates each normalized word once", async (t) => {
+test("adds unknown words as unapproved entries and translates normalized words once", async (t) => {
   const dictionaryFile = createDictionaryFile(t, {
     مرحبا: { transliteration: "מַרְחַבָּא", translation: "שלום" },
   });
@@ -63,10 +63,11 @@ test("adds unseen words to the active dictionary and translates each normalized 
   );
 });
 
-test("retains an unapproved usable entry when translation fails and retries later", async (t) => {
+test("keeps a starred entry when word translation fails and retries it on later messages", async (t) => {
   const dictionaryFile = createDictionaryFile(t);
   const dictionary = loadTransliterationDictionary(dictionaryFile);
   const errors = [];
+
   await collectUnknownDictionaryWords("مدينة", dictionary, {
     dictionaryFile,
     translateWord: async () => {
@@ -90,26 +91,26 @@ test("retains an unapproved usable entry when translation fails and retries late
     transliteration: "מַדִינָה",
   }), false);
 
-  const retryDictionary = loadTransliterationDictionary(dictionaryFile);
-  await collectUnknownDictionaryWords("مدينة", retryDictionary, {
-    dictionaryFile,
-    translateWord: async () => "עיר",
-    transliterateWord: () => "מַדִינָה",
-    logger: { error: (message) => errors.push(message) },
-  });
+  await collectUnknownDictionaryWords(
+    "مدينة",
+    loadTransliterationDictionary(dictionaryFile),
+    {
+      dictionaryFile,
+      translateWord: async () => "עיר",
+      transliterateWord: () => "מַדִינָה",
+      logger: { error: (message) => errors.push(message) },
+    }
+  );
   assert.equal(listTransliterationDictionaryEntries(dictionaryFile)[0].translation, "עיר");
 });
 
-test("does not overwrite manual corrections and requires Hebrew translation to approve", (t) => {
+test("does not overwrite manual corrections and requires a translation before approval", (t) => {
   const dictionaryFile = createDictionaryFile(t);
   addUnapprovedDictionaryEntry(dictionaryFile, {
     word: "خبر",
     transliteration: "חַ׳בַּר",
   });
-  assert.throws(
-    () => approveDictionaryEntry(dictionaryFile, "خبر"),
-    /להוסיף תרגום/
-  );
+  assert.throws(() => approveDictionaryEntry(dictionaryFile, "خبر"), /להוסיף תרגום/);
   assert.equal(updateDictionaryTranslation(dictionaryFile, "خبر", "ידיעה ידנית"), true);
   assert.equal(updateDictionaryTranslation(dictionaryFile, "خبر", "תרגום אוטומטי"), false);
   assert.equal(approveDictionaryEntry(dictionaryFile, "خبر").word, "خبر");

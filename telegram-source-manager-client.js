@@ -3,6 +3,13 @@ const sourceInput = document.querySelector("#source-url");
 const addSourceButton = document.querySelector("#add-button");
 const sourceStatus = document.querySelector("#status");
 const sourceList = document.querySelector("#source-list");
+const settingsForm = document.querySelector("#settings-form");
+const intervalMinutesInput = document.querySelector("#interval-minutes");
+const settingsSaveButton = document.querySelector("#settings-save-button");
+const settingsStatus = document.querySelector("#settings-status");
+const sendCountdown = document.querySelector("#send-countdown");
+const pendingCount = document.querySelector("#pending-count");
+const sendingIndicator = document.querySelector("#sending-indicator");
 const dictionaryForm = document.querySelector("#dictionary-form");
 const dictionaryOriginalWord = document.querySelector("#dictionary-original-word");
 const dictionaryWord = document.querySelector("#dictionary-word");
@@ -12,9 +19,102 @@ const dictionarySaveButton = document.querySelector("#dictionary-save-button");
 const dictionaryCancelButton = document.querySelector("#dictionary-cancel-button");
 const dictionaryStatus = document.querySelector("#dictionary-status");
 const dictionaryList = document.querySelector("#dictionary-list");
+const dictionaryLetterTabs = document.querySelector("#dictionary-letter-tabs");
+const dictionaryFilterSummary = document.querySelector("#dictionary-filter-summary");
 const dictionarySortOrder = document.querySelector("#dictionary-sort-order");
 const dictionarySortStorageKey = "telegram-dictionary-sort-order";
+let selectedDictionaryLetter = "all";
 let currentDictionaryEntries = [];
+let nextSendAt = null;
+
+const arabicAlphabet = [
+  "ا", "ب", "ت", "ث", "ج", "ح", "خ", "د", "ذ", "ر", "ز", "س", "ش",
+  "ص", "ض", "ط", "ظ", "ع", "غ", "ف", "ق", "ك", "ل", "م", "ن", "ه",
+  "و", "ي",
+];
+const hebrewLetterTransliterations = {
+  "ا": "אְ", "ب": "בְּ", "ت": "תְּ", "ث": "ת׳ְ", "ج": "ג׳ְ",
+  "ح": "חְ", "خ": "ח׳ְ", "د": "דְּ", "ذ": "ד׳ְ", "ر": "רְ",
+  "ز": "זְ", "س": "סְ", "ش": "שְ", "ص": "צְ", "ض": "דְ",
+  "ط": "טְ", "ظ": "ז׳ְ", "ع": "עְ", "غ": "ע׳ְ", "ف": "פְ",
+  "ق": "קְ", "ك": "כְּ", "ل": "לְ", "م": "מְ", "ن": "נְ",
+  "ه": "הְ", "و": "וְ", "ي": "יְ",
+};
+const arabicCollator = new Intl.Collator("ar");
+
+function dictionaryInitial(word) {
+  const firstLetter = [...word.normalize("NFC").replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/gu, "")][0] || "";
+  return ({ "آ": "ا", "أ": "ا", "إ": "ا", "ٱ": "ا", "ؤ": "و", "ئ": "ي", "ى": "ي" })[firstLetter] || firstLetter;
+}
+
+function renderDictionaryTab(label, key, entries, selected, hebrewLetter = "") {
+  const approvedCount = entries.filter((entry) => entry.approved !== false).length;
+  const button = document.createElement("button");
+  const letterLabel = document.createElement("span");
+  const arabicLetter = document.createElement("span");
+  const hebrewTransliteration = document.createElement("span");
+  const count = document.createElement("span");
+  button.type = "button";
+  button.id = `dictionary-letter-${key}`;
+  button.setAttribute("role", "tab");
+  button.setAttribute("aria-controls", "dictionary-list-panel");
+  button.setAttribute("aria-selected", String(selected));
+  button.setAttribute(
+    "aria-label",
+    `${label}${hebrewLetter ? ` ${hebrewLetter}` : ""}: ${entries.length} מילים בסך הכול, ${approvedCount} מאושרות`
+  );
+  button.tabIndex = selected ? 0 : -1;
+  button.dataset.letter = key;
+  letterLabel.className = "dictionary-tab-letters";
+  arabicLetter.textContent = label;
+  letterLabel.append(arabicLetter);
+  if (hebrewLetter) {
+    hebrewTransliteration.className = "dictionary-tab-hebrew";
+    hebrewTransliteration.textContent = hebrewLetter;
+    letterLabel.append(hebrewTransliteration);
+  }
+  count.className = "dictionary-tab-count";
+  count.textContent = `${entries.length}/${approvedCount}`;
+  button.append(letterLabel, count);
+  dictionaryLetterTabs.append(button);
+}
+
+function renderDictionaryTabs(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const initial = dictionaryInitial(entry.word);
+    if (!groups.has(initial)) groups.set(initial, []);
+    groups.get(initial).push(entry);
+  }
+
+  const letters = [...groups.keys()].sort((first, second) => {
+    const firstIndex = arabicAlphabet.indexOf(first);
+    const secondIndex = arabicAlphabet.indexOf(second);
+    if (firstIndex !== -1 || secondIndex !== -1) {
+      if (firstIndex === -1) return 1;
+      if (secondIndex === -1) return -1;
+      return firstIndex - secondIndex;
+    }
+    return arabicCollator.compare(first, second);
+  });
+  if (selectedDictionaryLetter !== "all" && !groups.has(selectedDictionaryLetter)) {
+    selectedDictionaryLetter = "all";
+  }
+
+  dictionaryLetterTabs.replaceChildren();
+  renderDictionaryTab("הכל", "all", entries, selectedDictionaryLetter === "all");
+  for (const letter of letters) {
+    renderDictionaryTab(
+      letter,
+      letter,
+      groups.get(letter),
+      selectedDictionaryLetter === letter,
+      hebrewLetterTransliterations[letter] || ""
+    );
+  }
+
+  return groups;
+}
 
 async function request(path, options) {
   const response = await fetch(path, options);
@@ -30,7 +130,8 @@ function showStatus(element, message, isError) {
 
 function setActiveTab(tabId) {
   const selectedTab = document.querySelector(`#${tabId}`);
-  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const tabList = selectedTab.closest('[role="tablist"]');
+  const tabs = [...tabList.querySelectorAll('[role="tab"]')];
   for (const tab of tabs) {
     const active = tab === selectedTab;
     tab.setAttribute("aria-selected", String(active));
@@ -82,6 +183,67 @@ async function refreshSources() {
   const result = await request("/api/sources");
   renderSources(result.sources);
 }
+
+async function refreshSettings() {
+  const result = await request("/api/settings");
+  intervalMinutesInput.value = String(result.intervalMinutes);
+}
+
+function formatTimeRemaining(milliseconds) {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return hours
+    ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function renderSendCountdown() {
+  sendCountdown.textContent = Number.isFinite(nextSendAt)
+    ? formatTimeRemaining(nextSendAt - Date.now())
+    : "לא זמין";
+}
+
+async function refreshSystemStatus() {
+  try {
+    const result = await request("/api/status");
+    nextSendAt = Number.isFinite(result.nextSendAt) ? result.nextSendAt : null;
+    pendingCount.textContent = Number.isInteger(result.pendingCount)
+      ? String(result.pendingCount)
+      : "לא זמין";
+    sendingIndicator.hidden = !result.sending;
+    renderSendCountdown();
+  } catch {
+    nextSendAt = null;
+    pendingCount.textContent = "לא זמין";
+    sendingIndicator.hidden = true;
+    renderSendCountdown();
+  }
+}
+
+settingsForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  settingsSaveButton.disabled = true;
+  showStatus(settingsStatus, "שומר את תדירות השליחה...", false);
+  try {
+    const result = await request("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ intervalMinutes: Number(intervalMinutesInput.value) }),
+    });
+    intervalMinutesInput.value = String(result.intervalMinutes);
+    showStatus(
+      settingsStatus,
+      `תדירות השליחה עודכנה ל-${result.intervalMinutes} דקות ונשמרה להפעלות הבאות.`,
+      false
+    );
+  } catch (error) {
+    showStatus(settingsStatus, error.message, true);
+  } finally {
+    settingsSaveButton.disabled = false;
+  }
+});
 
 async function removeSource(source) {
   if (!window.confirm(`להפסיק להאזין ל"${source.name}"?`)) return;
@@ -166,9 +328,39 @@ async function removeDictionaryEntry(entry) {
   }
 }
 
+async function approveDictionaryEntry(entry, button) {
+  button.disabled = true;
+  showStatus(dictionaryStatus, `מאשר את "${entry.word}"...`, false);
+  try {
+    await request("/api/dictionary/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: entry.word }),
+    });
+    await refreshDictionary();
+    showStatus(dictionaryStatus, `המילה "${entry.word}" אושרה.`, false);
+  } catch (error) {
+    showStatus(dictionaryStatus, error.message, true);
+    button.disabled = false;
+  }
+}
+
 function renderDictionary(entries) {
   currentDictionaryEntries = entries;
-  const sortedEntries = window.sortDictionaryEntries(entries, dictionarySortOrder.value);
+  const groups = renderDictionaryTabs(entries);
+  const visibleEntries = selectedDictionaryLetter === "all"
+    ? entries
+    : groups.get(selectedDictionaryLetter) || [];
+  const approvedCount = visibleEntries.filter((entry) => entry.approved !== false).length;
+  const heading = selectedDictionaryLetter === "all"
+    ? "כל המילים"
+    : `מילים באות ${selectedDictionaryLetter}`;
+  dictionaryFilterSummary.textContent =
+    `${heading}: ${visibleEntries.length} מילים, ${approvedCount} מאושרות`;
+  const sortedEntries = window.sortDictionaryEntries(
+    visibleEntries,
+    dictionarySortOrder.value
+  );
   dictionaryList.replaceChildren();
   if (!sortedEntries.length) {
     const empty = document.createElement("li");
@@ -180,6 +372,7 @@ function renderDictionary(entries) {
   for (const entry of sortedEntries) {
     const item = document.createElement("li");
     const details = document.createElement("div");
+    const wordLine = document.createElement("div");
     const word = document.createElement("div");
     const transliteration = document.createElement("span");
     const translation = document.createElement("span");
@@ -199,6 +392,7 @@ function renderDictionary(entries) {
       word.append(marker);
     }
     transliteration.className = "dictionary-value";
+    transliteration.classList.add("dictionary-transliteration");
     transliteration.textContent = `תעתיק: ${entry.transliteration}`;
     translation.className = "dictionary-value";
     translation.textContent = `תרגום: ${entry.translation || "לא הוגדר"}`;
@@ -220,7 +414,9 @@ function renderDictionary(entries) {
     removeButton.textContent = "מחק";
     removeButton.addEventListener("click", () => removeDictionaryEntry(entry));
 
-    details.append(word, transliteration, translation);
+    wordLine.className = "dictionary-word-line";
+    wordLine.append(word, transliteration);
+    details.append(wordLine, translation);
     if (approveButton) actions.append(approveButton);
     actions.append(editButton, removeButton);
     item.append(details, actions);
@@ -228,27 +424,27 @@ function renderDictionary(entries) {
   }
 }
 
-async function refreshDictionary() {
-  const result = await request("/api/dictionary");
-  renderDictionary(result.entries);
-}
+dictionaryLetterTabs.addEventListener("click", (event) => {
+  const button = event.target.closest('[role="tab"]');
+  if (!button || !dictionaryLetterTabs.contains(button)) return;
+  selectedDictionaryLetter = button.dataset.letter;
+  renderDictionary(currentDictionaryEntries);
+});
 
-async function approveDictionaryEntry(entry, button) {
-  button.disabled = true;
-  showStatus(dictionaryStatus, `מאשר את "${entry.word}"...`, false);
-  try {
-    await request("/api/dictionary/approve", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ word: entry.word }),
-    });
-    await refreshDictionary();
-    showStatus(dictionaryStatus, `המילה "${entry.word}" אושרה.`, false);
-  } catch (error) {
-    showStatus(dictionaryStatus, error.message, true);
-    button.disabled = false;
-  }
-}
+dictionaryLetterTabs.addEventListener("keydown", (event) => {
+  const tabs = [...dictionaryLetterTabs.querySelectorAll('[role="tab"]')];
+  const currentIndex = tabs.indexOf(document.activeElement);
+  if (currentIndex < 0) return;
+  let nextIndex;
+  if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabs.length;
+  else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+  else if (event.key === "Home") nextIndex = 0;
+  else if (event.key === "End") nextIndex = tabs.length - 1;
+  else return;
+  event.preventDefault();
+  tabs[nextIndex].focus();
+  tabs[nextIndex].click();
+});
 
 dictionarySortOrder.addEventListener("change", () => {
   renderDictionary(currentDictionaryEntries);
@@ -266,6 +462,12 @@ try {
   }
 } catch (error) {
   showStatus(dictionaryStatus, `לא ניתן לקרוא את העדפת המיון מהדפדפן: ${error.message}`, true);
+}
+
+async function refreshDictionary() {
+  const result = await request("/api/dictionary");
+  currentDictionaryEntries = result.entries;
+  renderDictionary(result.entries);
 }
 
 dictionaryForm.addEventListener("submit", async (event) => {
@@ -306,4 +508,8 @@ dictionaryCancelButton.addEventListener("click", () => {
 });
 
 refreshSources().catch((error) => showStatus(sourceStatus, error.message, true));
+refreshSettings().catch((error) => showStatus(settingsStatus, error.message, true));
 refreshDictionary().catch((error) => showStatus(dictionaryStatus, error.message, true));
+refreshSystemStatus();
+setInterval(refreshSystemStatus, 2000);
+setInterval(renderSendCountdown, 1000);

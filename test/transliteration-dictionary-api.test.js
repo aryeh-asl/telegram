@@ -4,13 +4,15 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const {
+  transliterateArabicToHebrew,
+  translateWithDictionary,
+} = require("../telegram-agent");
+const {
   addTransliterationDictionaryEntry,
-  addUnapprovedDictionaryEntry,
   approveDictionaryEntry,
   listTransliterationDictionaryEntries,
   loadTransliterationDictionary,
   removeTransliterationDictionaryEntry,
-  updateDictionaryTranslation,
   updateTransliterationDictionaryEntry,
 } = require("../transliteration-dictionary");
 
@@ -122,40 +124,61 @@ test("requires a Hebrew translation when a legacy entry is edited", (t) => {
   ]);
 });
 
-test("adds unapproved but active entries, fills missing translation and approves them", (t) => {
-  const filePath = createDictionaryFile(t);
-  assert.equal(addUnapprovedDictionaryEntry(filePath, {
-    word: "خبر",
-    transliteration: "חַ׳בַּר",
-  }), true);
-  assert.deepEqual(loadTransliterationDictionary(filePath).get("خبر"), {
-    transliteration: "חַ׳בַּר",
-    translation: "",
-    approved: false,
+test("preserves unapproved entries through edits and requires Hebrew before approval", (t) => {
+  const filePath = createDictionaryFile(t, {
+    سفر: {
+      transliteration: "סֵפֶר",
+      translation: "",
+      approved: false,
+    },
   });
-  assert.equal(updateDictionaryTranslation(filePath, "خبر", "חדשות"), true);
-  assert.equal(approveDictionaryEntry(filePath, "خبر").word, "خبر");
+
+  assert.deepEqual(listTransliterationDictionaryEntries(filePath), [
+    { word: "سفر", transliteration: "סֵפֶר", translation: "", approved: false },
+  ]);
+  assert.throws(
+    () => approveDictionaryEntry(filePath, "سفر"),
+    (error) => error.statusCode === 400
+  );
+
+  updateTransliterationDictionaryEntry(filePath, {
+    originalWord: "سفر",
+    word: "سفر",
+    transliteration: "סֵפֶר",
+    translation: "מסע",
+  });
+  assert.equal(listTransliterationDictionaryEntries(filePath)[0].approved, false);
+
+  assert.deepEqual(approveDictionaryEntry(filePath, "سفر"), { word: "سفر" });
   assert.equal(listTransliterationDictionaryEntries(filePath)[0].approved, true);
 });
 
-test("keeps an automatically collected entry unapproved when it is edited", (t) => {
-  const filePath = createDictionaryFile(t);
-  addUnapprovedDictionaryEntry(filePath, {
-    word: "خبر",
-    transliteration: "חַ׳בַּר",
+test("uses edited local entries for both transliteration and translation", async (t) => {
+  const filePath = createDictionaryFile(t, {
+    مرحبا: { transliteration: "מַרְחַבָּא", translation: "שלום" },
   });
-  updateDictionaryTranslation(filePath, "خبر", "חדשות");
-  updateTransliterationDictionaryEntry(filePath, {
-    originalWord: "خبر",
-    word: "خبر",
-    transliteration: "ח׳בַּר",
-    translation: "ידיעה",
-  });
+  let dictionary = loadTransliterationDictionary(filePath);
+  assert.equal(transliterateArabicToHebrew("مرحبا", dictionary), "מַרְחַבָּא");
+  assert.equal(
+    await translateWithDictionary("مرحبا", dictionary, async () => {
+      throw new Error("Translator should not be called for a dictionary word.");
+    }),
+    "שלום"
+  );
 
-  assert.deepEqual(listTransliterationDictionaryEntries(filePath)[0], {
-    word: "خبر",
-    transliteration: "ח׳בַּר",
-    translation: "ידיעה",
-    approved: false,
+  updateTransliterationDictionaryEntry(filePath, {
+    originalWord: "مرحبا",
+    word: "مرحبا",
+    transliteration: "הֵי",
+    translation: "היי",
   });
+  dictionary = loadTransliterationDictionary(filePath);
+
+  assert.equal(transliterateArabicToHebrew("مرحبا", dictionary), "הֵי");
+  assert.equal(
+    await translateWithDictionary("مرحبا", dictionary, async () => {
+      throw new Error("Translator should not be called for an updated dictionary word.");
+    }),
+    "היי"
+  );
 });

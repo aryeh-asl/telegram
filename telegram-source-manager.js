@@ -22,6 +22,41 @@ function saveSourceUrls(filePath, urls) {
   fs.writeFileSync(filePath, `${JSON.stringify(urls, null, 2)}\n`, "utf8");
 }
 
+function validateIntervalMinutes(intervalMinutes) {
+  if (!Number.isFinite(intervalMinutes) || intervalMinutes < 1 || intervalMinutes > 1440) {
+    throw createRequestError(400, "תדירות השליחה חייבת להיות בין 1 ל-1440 דקות.");
+  }
+  return intervalMinutes;
+}
+
+function loadIntervalMinutes(filePath, fallback) {
+  if (!fs.existsSync(filePath)) return validateIntervalMinutes(fallback);
+
+  let contents;
+  try {
+    contents = fs.readFileSync(filePath, "utf8");
+  } catch (error) {
+    throw new Error(`לא ניתן לקרוא את הגדרות השליחה: ${error.message}`);
+  }
+
+  let settings;
+  try {
+    settings = JSON.parse(contents);
+  } catch (error) {
+    throw new Error(`קובץ הגדרות השליחה אינו JSON תקין: ${error.message}`);
+  }
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+    throw new Error("קובץ הגדרות השליחה חייב להכיל אובייקט JSON.");
+  }
+  return validateIntervalMinutes(settings.intervalMinutes);
+}
+
+function saveIntervalMinutes(filePath, intervalMinutes) {
+  validateIntervalMinutes(intervalMinutes);
+  fs.writeFileSync(filePath, `${JSON.stringify({ intervalMinutes }, null, 2)}\n`, "utf8");
+  return intervalMinutes;
+}
+
 function preservePendingSourceUrl(pendingItems, sourceId, sourceUrl) {
   let preservedCount = 0;
   for (const item of pendingItems) {
@@ -139,6 +174,7 @@ function readJsonBody(request) {
 
 function createSourceManagerServer({
   port,
+  controlPanelPort = 8764,
   pageFile,
   scriptFile,
   dictionarySortScriptFile,
@@ -150,6 +186,9 @@ function createSourceManagerServer({
   updateDictionaryEntry,
   removeDictionaryEntry,
   approveDictionaryEntry,
+  getIntervalMinutes,
+  getSystemStatus,
+  updateIntervalMinutes,
 }) {
   const server = http.createServer(async (request, response) => {
     const address = request.socket.remoteAddress;
@@ -172,7 +211,9 @@ function createSourceManagerServer({
 
     try {
       if (request.method === "GET" && pathname === "/") {
-        const page = fs.readFileSync(pageFile, "utf8");
+        const page = fs
+          .readFileSync(pageFile, "utf8")
+          .replace("__TELEGRAM_CONTROL_PORT__", String(controlPanelPort));
         response.writeHead(200, {
           "Cache-Control": "no-store",
           "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
@@ -208,8 +249,26 @@ function createSourceManagerServer({
         writeJson(response, 200, { sources: listSources() });
         return;
       }
+      if (request.method === "GET" && pathname === "/api/settings") {
+        writeJson(response, 200, { intervalMinutes: getIntervalMinutes() });
+        return;
+      }
+      if (request.method === "GET" && pathname === "/api/status") {
+        writeJson(response, 200, getSystemStatus());
+        return;
+      }
       if (request.method === "GET" && pathname === "/api/dictionary") {
         writeJson(response, 200, { entries: listDictionary() });
+        return;
+      }
+      if (request.method === "POST" && pathname === "/api/settings") {
+        if (!hasExpectedOrigin(request, expectedHost)) {
+          writeJson(response, 403, { error: "מקור הבקשה אינו מאושר." });
+          return;
+        }
+        const body = await readJsonBody(request);
+        const intervalMinutes = await updateIntervalMinutes(body.intervalMinutes);
+        writeJson(response, 200, { intervalMinutes });
         return;
       }
       if (request.method === "POST" && pathname === "/api/sources") {
@@ -289,9 +348,12 @@ function createSourceManagerServer({
 
 module.exports = {
   createSourceManagerServer,
+  loadIntervalMinutes,
   loadSourceUrls,
   normalizeSourceUrl,
   preservePendingSourceUrl,
+  saveIntervalMinutes,
   saveSourceUrls,
   sourceKey,
+  validateIntervalMinutes,
 };
