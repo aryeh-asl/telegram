@@ -9,6 +9,7 @@ const settingsSaveButton = document.querySelector("#settings-save-button");
 const settingsStatus = document.querySelector("#settings-status");
 const sendCountdown = document.querySelector("#send-countdown");
 const pendingCount = document.querySelector("#pending-count");
+const dictionarySyncStatus = document.querySelector("#dictionary-sync-status");
 const sendingIndicator = document.querySelector("#sending-indicator");
 const dictionaryForm = document.querySelector("#dictionary-form");
 const dictionaryOriginalWord = document.querySelector("#dictionary-original-word");
@@ -205,6 +206,23 @@ function renderSendCountdown() {
     : "לא זמין";
 }
 
+function renderDictionarySyncStatus(sync) {
+  if (!sync || !sync.enabled) {
+    dictionarySyncStatus.textContent = "מקומי בלבד";
+    dictionarySyncStatus.removeAttribute("title");
+    return;
+  }
+  const labels = {
+    starting: "מתחבר לענן...",
+    syncing: "מסנכרן...",
+    synced: "מסונכרן",
+    pending: "יש שינויים ממתינים",
+    offline: "לא זמין — נשמר מקומית",
+  };
+  dictionarySyncStatus.textContent = labels[sync.state] || "מצב לא ידוע";
+  dictionarySyncStatus.title = sync.error || "";
+}
+
 async function refreshSystemStatus() {
   try {
     const result = await request("/api/status");
@@ -212,11 +230,13 @@ async function refreshSystemStatus() {
     pendingCount.textContent = Number.isInteger(result.pendingCount)
       ? String(result.pendingCount)
       : "לא זמין";
+    renderDictionarySyncStatus(result.dictionarySync);
     sendingIndicator.hidden = !result.sending;
     renderSendCountdown();
   } catch {
     nextSendAt = null;
     pendingCount.textContent = "לא זמין";
+    renderDictionarySyncStatus(null);
     sendingIndicator.hidden = true;
     renderSendCountdown();
   }

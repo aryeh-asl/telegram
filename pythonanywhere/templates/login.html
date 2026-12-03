@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>כניסה למילון Telegram</title>
+    <style>
+      body { max-width: 420px; margin: 12vh auto; padding: 24px; font: 16px "Segoe UI", Arial, sans-serif; color: #172033; }
+      form { display: grid; gap: 12px; }
+      input, button { padding: 12px; font: inherit; }
+      button { border: 0; border-radius: 8px; background: #315ee8; color: #fff; cursor: pointer; }
+      .error { color: #a52e3e; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>מילון Telegram</h1>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="password">סיסמת מנהל</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">כניסה</button>
+      </form>
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    </main>
+  </body>
+</html>

@@ -1,0 +1,89 @@
+# PythonAnywhere shared dictionary
+
+This service stores only the Arabic-Hebrew dictionary. Telegram credentials,
+sessions, message queues, and forwarding remain on the local Windows computer.
+The SQLite database is private to the PythonAnywhere account; the browser UI
+requires an administrator password, and the local agent uses a separate API
+token over HTTPS.
+
+## Deploy
+
+1. Create a PythonAnywhere account and a manual web app using Python 3.11 or
+   newer. The public URL will be `https://YOUR_USERNAME.pythonanywhere.com`.
+2. Upload or clone this repository into your home directory. The service files
+   are in `pythonanywhere/`.
+3. In a PythonAnywhere Bash console, create a virtual environment and install
+   the service dependency:
+
+   ```sh
+   python3.11 -m venv ~/venvs/telegram-dictionary
+   ~/venvs/telegram-dictionary/bin/pip install -r ~/telegram/pythonanywhere/requirements.txt
+   mkdir -p ~/telegram-data
+   ```
+
+   If you use another checkout directory, update the paths accordingly. Select
+   `~/venvs/telegram-dictionary` as the virtualenv in the PythonAnywhere Web tab.
+4. Edit the WSGI configuration file shown in the Web tab. Add the following,
+   replacing `YOUR_USERNAME` and the three generated secret values. Generate a
+   different random value for each secret with
+   `python3.11 -c "import secrets; print(secrets.token_urlsafe(32))"`.
+
+   ```python
+   import os
+   import sys
+
+   project_home = "/home/YOUR_USERNAME/telegram"
+   sys.path.insert(0, os.path.join(project_home, "pythonanywhere"))
+
+   os.environ["DICTIONARY_DB_PATH"] = "/home/YOUR_USERNAME/telegram-data/dictionary.sqlite3"
+   os.environ["DICTIONARY_API_TOKEN"] = "GENERATE_A_LONG_RANDOM_API_TOKEN"
+   os.environ["DICTIONARY_ADMIN_PASSWORD"] = "CHOOSE_A_LONG_PRIVATE_PASSWORD"
+   os.environ["DICTIONARY_WEB_SECRET"] = "GENERATE_A_DIFFERENT_RANDOM_SECRET"
+
+   from wsgi import application
+   ```
+
+   Keep these values private. Do not put them in GitHub or share them in chat.
+5. Reload the web app in the PythonAnywhere Web tab. Open
+   `https://YOUR_USERNAME.pythonanywhere.com/` and sign in with the administrator
+   password. The API itself is not publicly readable without its bearer token.
+6. On the local Windows computer, add these values to the ignored `.env` file:
+
+   ```dotenv
+   DICTIONARY_API_URL=https://YOUR_USERNAME.pythonanywhere.com
+   DICTIONARY_API_TOKEN=THE_SAME_RANDOM_API_TOKEN
+   DICTIONARY_SYNC_INTERVAL_MS=30000
+   ```
+
+7. Restart the Telegram service. If the cloud database is empty, the local
+   dictionary is uploaded on the first successful connection. If it already
+   contains entries, the first sync merges both copies, keeping cloud-only
+   entries and preferring local values for duplicate words. The local manager
+   reports whether the dictionary is synced, pending, or temporarily offline.
+
+## Synchronization behavior
+
+- The cloud database is the shared source; the local JSON remains available for
+  translation when the network is down.
+- Local and remote changes to different words are merged. If both copies edit
+  the same word before syncing, the local copy wins and the conflict is logged.
+- A remote browser edit that races with another remote edit receives a conflict
+  notice and reloads the newest revision before another attempt.
+- The sync-state JSON and SQLite database are local runtime data and are
+  intentionally ignored by Git. Back up the dictionary through the authenticated
+  browser page or the repository's dictionary JSON, not by committing database
+  files or credentials.
+
+## Tests
+
+From the project directory, run the Node synchronization tests:
+
+```powershell
+npm.cmd run test:telegram-dictionary
+```
+
+Run the Python service tests with a Python environment that has Flask installed:
+
+```sh
+python -m unittest discover -s pythonanywhere/tests
+```

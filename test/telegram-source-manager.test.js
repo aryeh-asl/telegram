@@ -159,6 +159,11 @@ test("serves the local page and accepts only same-origin source changes", async 
       nextSendAt: 12345,
       sending: false,
       intervalMinutes,
+      dictionarySync: {
+        enabled: true,
+        state: "synced",
+        revision: 3,
+      },
     }),
     updateIntervalMinutes: (value) => {
       intervalMinutes = saveIntervalMinutes(settingsFile, value);
@@ -183,6 +188,7 @@ test("serves the local page and accepts only same-origin source changes", async 
   assert.match(pageHtml, /http:\/\/127\.0\.0\.1:8764\//);
   assert.match(pageHtml, /id="send-countdown"/);
   assert.match(pageHtml, /id="pending-count"/);
+  assert.match(pageHtml, /id="dictionary-sync-status"/);
   assert.match(pageHtml, /grid-template-columns: repeat\(auto-fit, minmax\(42px, 1fr\)\)/);
   assert.doesNotMatch(pageHtml, /overflow-x:\s*auto/);
 
@@ -192,6 +198,7 @@ test("serves the local page and accepts only same-origin source changes", async 
   assert.match(scriptText, /\/api\/sources/);
   assert.match(scriptText, /\/api\/settings/);
   assert.match(scriptText, /\/api\/status/);
+  assert.match(scriptText, /dictionarySync/);
   assert.match(scriptText, /\/api\/dictionary/);
   assert.match(scriptText, /\/api\/dictionary\/approve/);
   assert.match(scriptText, /מילים בסך הכול, .* מאושרות/);
@@ -221,6 +228,11 @@ test("serves the local page and accepts only same-origin source changes", async 
     nextSendAt: 12345,
     sending: false,
     intervalMinutes: 10,
+    dictionarySync: {
+      enabled: true,
+      state: "synced",
+      revision: 3,
+    },
   });
 
   const updateSettingsResponse = await fetch(`${origin}/api/settings`, {

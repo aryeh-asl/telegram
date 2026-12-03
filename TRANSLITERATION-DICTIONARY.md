@@ -29,6 +29,10 @@ For browser-based system control on Windows, double-click `start-telegram-system
 
 Use the **סדר לפי** selector to sort dictionary entries by Hebrew transliteration or Arabic spelling. The choice is remembered in the browser.
 
+## Optional PythonAnywhere synchronization
+
+The local JSON file remains the offline cache. To edit the shared dictionary from anywhere, deploy the authenticated service in [`pythonanywhere/README.md`](./pythonanywhere/README.md), then set `DICTIONARY_API_URL` and `DICTIONARY_API_TOKEN` in the local `.env`. The Telegram agent seeds a newly created cloud dictionary from the local JSON file, then synchronizes local and remote changes every 30 seconds. The local manager shows the sync state. If both copies change the same word while offline, the local value wins and the agent logs the conflict; changes to different words are merged.
+
 The Telegram control panel is bound to the local computer only. Because browsers cannot start local programs directly, launch the panel once with the batch file; all subsequent service controls are available in the browser.
 
 LibreTranslate is a separate local service and does not start automatically with the Telegram agent. On Windows, run `npm.cmd run libretranslate` in a second terminal and keep it open while the agent is running. It serves only the local API at `127.0.0.1:5001`; the web UI is disabled. The dictionary manager is a separate service on port `8765`. Dictionary words use saved translations first; LibreTranslate is used only for text not covered by the local dictionary. If you use another LibreTranslate server, set `LIBRETRANSLATE_URL` in `.env`.

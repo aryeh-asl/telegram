@@ -8,6 +8,7 @@ const { TelegramClient, Api } = require("teleproto");
 const { getInputChannel, getPeerId } = require("teleproto/Utils");
 const { StringSession } = require("teleproto/sessions");
 const { NewMessage } = require("teleproto/events");
+const { createDictionaryCloudSync } = require("./dictionary-cloud-sync");
 const {
   createSourceManagerServer,
   loadIntervalMinutes,
@@ -500,6 +501,10 @@ async function main() {
   if (!Number.isInteger(SOURCE_MANAGER_PORT) || SOURCE_MANAGER_PORT < 1024 || SOURCE_MANAGER_PORT > 65535) {
     throw new Error("TELEGRAM_MANAGER_PORT חייב להיות מספר בין 1024 ל-65535.");
   }
+  const dictionarySync = createDictionaryCloudSync({
+    dictionaryFile: TRANSLITERATION_DICTIONARY_FILE,
+  });
+  await dictionarySync.start();
   let intervalMinutes = loadIntervalMinutes(SETTINGS_FILE, DEFAULT_INTERVAL_MINUTES);
   let nextSendAt;
 
@@ -699,6 +704,7 @@ async function main() {
       nextSendAt,
       sending,
       intervalMinutes,
+      dictionarySync: dictionarySync.getStatus(),
     }),
     updateIntervalMinutes: (value) => {
       intervalMinutes = saveIntervalMinutes(SETTINGS_FILE, value);
