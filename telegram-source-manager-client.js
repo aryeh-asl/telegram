@@ -22,6 +22,7 @@ const dictionaryStatus = document.querySelector("#dictionary-status");
 const dictionaryList = document.querySelector("#dictionary-list");
 const dictionaryLetterTabs = document.querySelector("#dictionary-letter-tabs");
 const dictionaryFilterSummary = document.querySelector("#dictionary-filter-summary");
+const dictionarySearch = document.querySelector("#dictionary-search");
 const dictionarySortOrder = document.querySelector("#dictionary-sort-order");
 const dictionarySortStorageKey = "telegram-dictionary-sort-order";
 let selectedDictionaryLetter = "all";
@@ -46,6 +47,12 @@ const arabicCollator = new Intl.Collator("ar");
 function dictionaryInitial(word) {
   const firstLetter = [...word.normalize("NFC").replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/gu, "")][0] || "";
   return ({ "آ": "ا", "أ": "ا", "إ": "ا", "ٱ": "ا", "ؤ": "و", "ئ": "ي", "ى": "ي" })[firstLetter] || firstLetter;
+}
+
+function normalizeDictionarySearchText(text) {
+  return text.normalize("NFC")
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u0591-\u05C7]/gu, "")
+    .toLocaleLowerCase();
 }
 
 function renderDictionaryTab(label, key, entries, selected, hebrewLetter = "") {
@@ -368,9 +375,15 @@ async function approveDictionaryEntry(entry, button) {
 function renderDictionary(entries) {
   currentDictionaryEntries = entries;
   const groups = renderDictionaryTabs(entries);
-  const visibleEntries = selectedDictionaryLetter === "all"
+  const letterEntries = selectedDictionaryLetter === "all"
     ? entries
     : groups.get(selectedDictionaryLetter) || [];
+  const query = normalizeDictionarySearchText(dictionarySearch.value.trim());
+  const visibleEntries = letterEntries.filter((entry) => !query || [
+    entry.word,
+    entry.transliteration,
+    entry.translation,
+  ].some((value) => normalizeDictionarySearchText(value || "").includes(query)));
   const approvedCount = visibleEntries.filter((entry) => entry.approved !== false).length;
   const heading = selectedDictionaryLetter === "all"
     ? "כל המילים"
@@ -384,7 +397,9 @@ function renderDictionary(entries) {
   dictionaryList.replaceChildren();
   if (!sortedEntries.length) {
     const empty = document.createElement("li");
-    empty.textContent = "המילון עדיין ריק.";
+    empty.textContent = entries.length
+      ? "לא נמצאו מילים התואמות לחיפוש ולבחירת האות."
+      : "המילון עדיין ריק.";
     dictionaryList.append(empty);
     return;
   }
@@ -450,6 +465,8 @@ dictionaryLetterTabs.addEventListener("click", (event) => {
   selectedDictionaryLetter = button.dataset.letter;
   renderDictionary(currentDictionaryEntries);
 });
+
+dictionarySearch.addEventListener("input", () => renderDictionary(currentDictionaryEntries));
 
 dictionaryLetterTabs.addEventListener("keydown", (event) => {
   const tabs = [...dictionaryLetterTabs.querySelectorAll('[role="tab"]')];

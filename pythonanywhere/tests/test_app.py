@@ -82,6 +82,9 @@ class DictionaryAppTest(unittest.TestCase):
         self.assertEqual(login.status_code, 302)
 
         page = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="dictionary-search"', page)
+        self.assertIn('id="letter-tabs"', page)
+        self.assertIn('aria-label="סינון לפי האות הראשונה"', page)
         csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', page).group(1)
         denied = self.client.put(
             "/api/browser/dictionary",

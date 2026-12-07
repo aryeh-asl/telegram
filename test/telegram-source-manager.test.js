@@ -184,6 +184,7 @@ test("serves the local page and accepts only same-origin source changes", async 
   assert.match(pageHtml, /dictionary-sort\.js/);
   assert.match(pageHtml, /מילון ערבית/);
   assert.match(pageHtml, /dictionary-letter-tabs/);
+  assert.match(pageHtml, /id="dictionary-search"/);
   assert.match(pageHtml, /id="settings-form"/);
   assert.match(pageHtml, /http:\/\/127\.0\.0\.1:8764\//);
   assert.match(pageHtml, /id="send-countdown"/);

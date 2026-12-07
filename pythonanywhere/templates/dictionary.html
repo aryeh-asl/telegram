@@ -27,6 +27,28 @@
       .word { font-weight: 700; }
       .unapproved { color: #a52e3e; }
       .muted { color: #58657b; }
+      .dictionary-search { display: grid; gap: 5px; margin-top: 24px; }
+      .dictionary-search input { padding: 10px; border: 1px solid #bac4d5; border-radius: 7px; font: inherit; }
+      #filter-summary { margin: 14px 0 0; }
+      #letter-tabs {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(42px, 1fr));
+        gap: 6px;
+        margin: 16px 0 0;
+      }
+      #letter-tabs button {
+        min-width: 0;
+        padding: 5px 1px;
+        border: 1px solid #dfe4ee;
+        background: #f4f6fb;
+        color: #315ee8;
+        line-height: 1.2;
+      }
+      #letter-tabs button[aria-selected="true"] { border-color: #315ee8; background: #315ee8; color: #fff; }
+      .tab-letters { display: flex; align-items: baseline; justify-content: center; gap: 4px; direction: rtl; }
+      .tab-hebrew { font-size: 0.85em; white-space: nowrap; }
+      .tab-count { display: block; margin-top: 3px; font-size: 0.7em; }
+      #entry-panel { min-height: 2em; }
       @media (max-width: 600px) {
         body { margin: 12px auto; }
         main { padding: 16px; }
@@ -65,7 +87,16 @@
         </div>
       </form>
       <p id="status" role="status" aria-live="polite">טוען את המילון...</p>
-      <ul id="entries"></ul>
+      <label class="dictionary-search" for="dictionary-search">
+        חיפוש לפי מילה בערבית, תעתיק או תרגום
+        <input id="dictionary-search" type="search" dir="auto" autocomplete="off"
+          placeholder="הקלד מילה לחיפוש">
+      </label>
+      <div id="letter-tabs" role="tablist" aria-label="סינון לפי האות הראשונה"></div>
+      <section id="entry-panel" role="tabpanel" aria-live="polite" tabindex="0">
+        <h2 id="filter-summary"></h2>
+        <ul id="entries"></ul>
+      </section>
     </main>
   </body>
 </html>

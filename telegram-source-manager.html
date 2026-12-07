@@ -181,6 +181,8 @@
       .dictionary-tab-hebrew { font-size: 0.85em; white-space: nowrap; }
       .dictionary-tab-count { display: block; margin-top: 3px; font-size: 0.7em; }
       .dictionary-list-panel { min-height: 2em; }
+      .dictionary-search { display: grid; gap: 5px; margin: 18px 0; font-weight: 600; }
+      .dictionary-search input { font-weight: 400; }
       .dictionary-sort { display: flex; align-items: center; gap: 10px; margin: 18px 0 8px; }
       .dictionary-sort select {
         padding: 8px 10px;
@@ -284,6 +286,11 @@
             <option value="arabic">מילה בערבית (أ–ي)</option>
           </select>
         </div>
+          <label class="dictionary-search" for="dictionary-search">
+            חיפוש לפי מילה בערבית, תעתיק או תרגום
+            <input id="dictionary-search" type="search" dir="auto" autocomplete="off"
+              placeholder="הקלד מילה לחיפוש">
+          </label>
         <div id="dictionary-letter-tabs" class="dictionary-letter-tabs" role="tablist"
           aria-label="סינון מילים לפי האות הראשונה"></div>
         <div id="dictionary-list-panel" class="dictionary-list-panel" role="tabpanel"
