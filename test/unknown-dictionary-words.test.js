@@ -56,8 +56,8 @@ test("adds unknown words as unapproved entries and translates normalized words o
   const activeDictionary = loadTransliterationDictionary(dictionaryFile);
   assert.equal(transliterateArabicToHebrew("خبر", activeDictionary), "חַ׳בַּר");
   assert.equal(
-    await translateWithDictionary("خبر", activeDictionary, async () => {
-      throw new Error("Dictionary translation should be used.");
+    await translateWithDictionary("خبر", activeDictionary, async () => "חדשות", {
+      wordCache: new Map(),
     }),
     "ידיעה"
   );

@@ -260,52 +260,82 @@ async function translateToHebrew(text) {
   }
   const translation = result.translatedText.trim();
   if (!/\p{Script=Hebrew}/u.test(translation)) {
-    throw new Error("LibreTranslate לא החזיר טקסט בעברית; הפריט נשאר בתור לניסיון חוזר.");
+    const error = new Error("LibreTranslate לא החזיר טקסט בעברית.");
+    error.code = "NO_HEBREW";
+    throw error;
   }
   return translation;
 }
 
+// LibreTranslate's translation of single dictionary words, so each word is
+// asked about once per run.
+const singleWordTranslations = new Map();
+const HEBREW_PREFIXES = "[והבלמשכ]{0,3}";
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Translates the whole message with LibreTranslate first, then applies the
+// user's dictionary: for each dictionary word in the message, LibreTranslate's
+// translation of that word is replaced by the dictionary's translation.
+// Words that are not in the dictionary keep LibreTranslate's translation.
 async function translateWithDictionary(
   text,
   dictionary = loadTransliterationDictionary(),
-  translateSegment = translateToHebrew
+  translateSegment = translateToHebrew,
+  { wordCache = singleWordTranslations } = {}
 ) {
-  const tokens = text.match(/[\p{L}\p{M}\u0640]+|[^\p{L}\p{M}\u0640]+/gu) || [];
-  const translatedParts = [];
-  let untranslatedSegment = "";
+  if (!/\p{L}/u.test(text)) return text;
+  const leadingWhitespace = text.match(/^\s*/u)[0];
+  const trailingWhitespace = text.match(/\s*$/u)[0];
+  let translation = await translateSegment(text.trim());
 
-  async function flushUntranslatedSegment() {
-    if (!untranslatedSegment) return;
-    const leadingWhitespace = untranslatedSegment.match(/^\s*/u)[0];
-    const trailingWhitespace = untranslatedSegment.match(/\s*$/u)[0];
-    const contentEnd = untranslatedSegment.length - trailingWhitespace.length;
-    const content = untranslatedSegment.slice(
-      leadingWhitespace.length,
-      Math.max(leadingWhitespace.length, contentEnd)
+  const dictionaryWords = new Map();
+  for (const token of text.match(/[\p{L}\p{M}\u0640]+/gu) || []) {
+    if (!/\p{Script=Arabic}/u.test(token)) continue;
+    const key = normalizeArabicWord(token);
+    const entry = dictionary.get(key);
+    if (entry && entry.translation && !dictionaryWords.has(key)) {
+      dictionaryWords.set(key, { word: token, translation: entry.translation });
+    }
+  }
+
+  const replacements = [];
+  for (const [key, { word, translation: ownTranslation }] of dictionaryWords) {
+    let machineWord = wordCache.get(key);
+    if (machineWord === undefined) {
+      try {
+        machineWord = (await translateSegment(word)).replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, "");
+      } catch (error) {
+        if (error.code !== "NO_HEBREW") throw error;
+        machineWord = "";
+      }
+      if (wordCache.size > 5000) wordCache.clear();
+      wordCache.set(key, machineWord);
+    }
+    if (machineWord && machineWord !== ownTranslation) {
+      replacements.push({ machineWord, ownTranslation });
+    }
+  }
+
+  // Longer phrases first, and all at once, so a replacement is never
+  // replaced again by a shorter word inside it.
+  replacements.sort((first, second) => second.machineWord.length - first.machineWord.length);
+  if (replacements.length) {
+    const byWord = new Map(replacements.map((item) => [item.machineWord, item.ownTranslation]));
+    const pattern = new RegExp(
+      `(^|[^\\p{L}\\p{M}])(${HEBREW_PREFIXES})(${replacements
+        .map((item) => escapeRegExp(item.machineWord))
+        .join("|")})(?=$|[^\\p{L}\\p{M}])`,
+      "gu"
     );
-    if (/\p{L}/u.test(content)) {
-      translatedParts.push(
-        leadingWhitespace + (await translateSegment(content)) + trailingWhitespace
-      );
-    } else {
-      translatedParts.push(untranslatedSegment);
-    }
-    untranslatedSegment = "";
+    translation = translation.replace(
+      pattern,
+      (_, before, prefix, machineWord) => before + prefix + byWord.get(machineWord)
+    );
   }
-
-  for (const token of tokens) {
-    const entry = /\p{Script=Arabic}/u.test(token)
-      ? dictionary.get(normalizeArabicWord(token))
-      : undefined;
-    if (entry && entry.translation) {
-      await flushUntranslatedSegment();
-      translatedParts.push(entry.translation);
-    } else {
-      untranslatedSegment += token;
-    }
-  }
-  await flushUntranslatedSegment();
-  return translatedParts.join("");
+  return leadingWhitespace + translation + trailingWhitespace;
 }
 
 async function collectUnknownDictionaryWords(

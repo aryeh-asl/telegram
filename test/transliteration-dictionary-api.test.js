@@ -160,8 +160,8 @@ test("uses edited local entries for both transliteration and translation", async
   let dictionary = loadTransliterationDictionary(filePath);
   assert.equal(transliterateArabicToHebrew("مرحبا", dictionary), "מַרְחַבָּא");
   assert.equal(
-    await translateWithDictionary("مرحبا", dictionary, async () => {
-      throw new Error("Translator should not be called for a dictionary word.");
+    await translateWithDictionary("مرحبا", dictionary, async () => "היי", {
+      wordCache: new Map(),
     }),
     "שלום"
   );
@@ -176,8 +176,8 @@ test("uses edited local entries for both transliteration and translation", async
 
   assert.equal(transliterateArabicToHebrew("مرحبا", dictionary), "הֵי");
   assert.equal(
-    await translateWithDictionary("مرحبا", dictionary, async () => {
-      throw new Error("Translator should not be called for an updated dictionary word.");
+    await translateWithDictionary("مرحبا", dictionary, async () => "שלום", {
+      wordCache: new Map(),
     }),
     "היי"
   );

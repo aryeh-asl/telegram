@@ -11,7 +11,7 @@ Edit `transliteration-dictionary.json` as a JSON object. Each key is one Arabic 
 }
 ```
 
-When a message contains a dictionary word, the bot uses its saved translation for that word and LibreTranslate for the remaining text. Its saved transliteration is used in the phonetic line. Both Hebrew fields are required for new object entries.
+Each message is translated as a whole by LibreTranslate first, so sentences read naturally. Then the dictionary is applied: for every dictionary word in the message, the bot asks LibreTranslate how it translates that word alone (asked once per word while the bot runs), finds that translation in the full translation, and replaces it with the dictionary's translation, also when a Hebrew prefix such as ו, ה or ב is attached. Words that are not in the dictionary keep LibreTranslate's translation. If LibreTranslate rendered a word differently inside the sentence than on its own, it cannot be found and keeps LibreTranslate's translation. Its saved transliteration is used in the phonetic line. Both Hebrew fields are required for new object entries.
 
 Arabic vowel marks and tatweel are ignored when matching, so a correction applies whether the source word has vowel marks or not. Matching is for the whole word; add separate entries for different word forms.
 
@@ -39,4 +39,4 @@ The local JSON file remains the offline cache. To edit the shared dictionary fro
 
 The Telegram control panel is bound to the local computer only. Because browsers cannot start local programs directly, launch the panel once with the batch file; all subsequent service controls are available in the browser.
 
-LibreTranslate is a separate local service and does not start automatically with the Telegram agent. On Windows, run `npm.cmd run libretranslate` in a second terminal and keep it open while the agent is running. It serves only the local API at `127.0.0.1:5001`; the web UI is disabled. The dictionary manager is a separate service on port `8765`. Dictionary words use saved translations first; LibreTranslate is used only for text not covered by the local dictionary. If you use another LibreTranslate server, set `LIBRETRANSLATE_URL` in `.env`.
+LibreTranslate is a separate local service and does not start automatically with the Telegram agent. On Windows, run `npm.cmd run libretranslate` in a second terminal and keep it open while the agent is running. It serves only the local API at `127.0.0.1:5001`; the web UI is disabled. The dictionary manager is a separate service on port `8765`. Each message is translated by LibreTranslate as a whole, and then dictionary translations replace LibreTranslate's for the words they cover. If you use another LibreTranslate server, set `LIBRETRANSLATE_URL` in `.env`.
