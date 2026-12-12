@@ -95,3 +95,47 @@ test("preserves spaces around translated text next to dictionary words", async (
   assert.equal(result, "שלום חדש");
   assert.deepEqual(translatedSegments, ["جديد"]);
 });
+
+function noHebrew() {
+  const error = new Error("LibreTranslate לא החזיר טקסט בעברית.");
+  error.code = "NO_HEBREW";
+  return error;
+}
+
+test("keeps a short untranslated piece instead of failing the whole message", async () => {
+  const dictionary = parseTransliterationDictionary({
+    الله: { transliteration: "אַללָה", translation: "אלוהים" },
+  });
+  const result = await translateWithDictionary(
+    "صلى الله عليه وسلم",
+    dictionary,
+    async (segment) => {
+      if (segment === "صلى") throw noHebrew();
+      return "עליו השלום";
+    }
+  );
+
+  assert.equal(result, "صلى אלוהים עליו השלום");
+});
+
+test("still fails when no part of the message comes back in Hebrew", async () => {
+  const dictionary = parseTransliterationDictionary({});
+  await assert.rejects(
+    translateWithDictionary("صلى", dictionary, async () => {
+      throw noHebrew();
+    }),
+    /לאף חלק מההודעה/
+  );
+});
+
+test("still fails when LibreTranslate cannot be reached", async () => {
+  const dictionary = parseTransliterationDictionary({
+    الله: { transliteration: "אַללָה", translation: "אלוהים" },
+  });
+  await assert.rejects(
+    translateWithDictionary("صلى الله", dictionary, async () => {
+      throw new Error("לא ניתן להתחבר ל-LibreTranslate");
+    }),
+    /לא ניתן להתחבר/
+  );
+});

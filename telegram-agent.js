@@ -260,7 +260,9 @@ async function translateToHebrew(text) {
   }
   const translation = result.translatedText.trim();
   if (!/\p{Script=Hebrew}/u.test(translation)) {
-    throw new Error("LibreTranslate לא החזיר טקסט בעברית; הפריט נשאר בתור לניסיון חוזר.");
+    const error = new Error("LibreTranslate לא החזיר טקסט בעברית.");
+    error.code = "NO_HEBREW";
+    throw error;
   }
   return translation;
 }
@@ -284,9 +286,17 @@ async function translateWithDictionary(
       Math.max(leadingWhitespace.length, contentEnd)
     );
     if (/\p{L}/u.test(content)) {
-      translatedParts.push(
-        leadingWhitespace + (await translateSegment(content)) + trailingWhitespace
-      );
+      let translated;
+      try {
+        translated = await translateSegment(content);
+      } catch (error) {
+        // Short pieces between dictionary words (a word or two) sometimes come
+        // back untranslated. Keep such a piece as it is rather than failing
+        // the whole message; connection and server errors still fail it.
+        if (error.code !== "NO_HEBREW") throw error;
+        translated = content;
+      }
+      translatedParts.push(leadingWhitespace + translated + trailingWhitespace);
     } else {
       translatedParts.push(untranslatedSegment);
     }
@@ -305,7 +315,11 @@ async function translateWithDictionary(
     }
   }
   await flushUntranslatedSegment();
-  return translatedParts.join("");
+  const translation = translatedParts.join("");
+  if (/\p{Script=Arabic}/u.test(text) && !/\p{Script=Hebrew}/u.test(translation)) {
+    throw new Error("LibreTranslate לא החזיר טקסט בעברית לאף חלק מההודעה.");
+  }
+  return translation;
 }
 
 async function collectUnknownDictionaryWords(
