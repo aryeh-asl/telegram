@@ -85,8 +85,8 @@
       button:disabled { opacity: 0.6; cursor: wait; }
       button.remove { background: #a52e3e; }
       button.edit { background: #58657b; }
-      #status { min-height: 1.6em; }
-      #status.error { color: #a52e3e; }
+      #status, #destination-status { min-height: 1.6em; }
+      #status.error, #destination-status.error { color: #a52e3e; }
       ul { list-style: none; padding: 0; }
       li {
         display: flex;
@@ -264,6 +264,8 @@
       <div class="tab-list" role="tablist" aria-label="אזורי ניהול">
         <button id="groups-tab" type="button" role="tab" aria-selected="true"
           aria-controls="groups-panel">קבוצות מקור</button>
+        <button id="destinations-tab" type="button" role="tab" aria-selected="false"
+          aria-controls="destinations-panel" tabindex="-1">קבוצות יעד</button>
         <button id="dictionary-tab" type="button" role="tab" aria-selected="false"
           aria-controls="dictionary-panel" tabindex="-1">מילון ערבית–עברית</button>
       </div>
@@ -295,6 +297,25 @@
         <p id="status" role="status" aria-live="polite"></p>
         <h3>קבוצות שמנוטרות כרגע</h3>
         <ul id="source-list"></ul>
+      </section>
+
+      <section id="destinations-panel" class="panel" role="tabpanel"
+        aria-labelledby="destinations-tab" hidden>
+        <h2>ניהול קבוצות היעד</h2>
+        <p>כל הודעה מקבוצות המקור נשלחת לכל קבוצות היעד שברשימה, יחד עם התעתיק והתרגום לעברית כתגובה להודעה.</p>
+        <p>הדבק קישור ציבורי או קישור הזמנה של Telegram, או הזן @username. החשבון יצטרף לקבוצה אם הוא עדיין לא חבר בה, וצריכה להיות לו הרשאה לשלוח בה הודעות.</p>
+        <p>הסרה מפסיקה את השליחה לקבוצה בלבד. החשבון יישאר בקבוצה. אם אין אף קבוצת יעד, ההודעות נשמרות בתור עד שתוסיף אחת.</p>
+
+        <form id="destination-form">
+          <label for="destination-url">קישור לקבוצת היעד (אפשר גם @username)</label>
+          <input id="destination-url" name="url" type="text" inputmode="url"
+            placeholder="https://t.me/... או @username" autocomplete="url" required>
+          <button id="add-destination-button" type="submit">הוסף קבוצת יעד</button>
+        </form>
+
+        <p id="destination-status" role="status" aria-live="polite"></p>
+        <h3>קבוצות היעד</h3>
+        <ul id="destination-list"></ul>
       </section>
 
       <section id="dictionary-panel" class="panel" role="tabpanel"

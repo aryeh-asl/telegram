@@ -35,6 +35,7 @@ const {
 const STATE_FILE = path.join(__dirname, "telegram-state.json");
 const SESSION_FILE = path.join(__dirname, ".telegram-session");
 const SOURCE_FILE = path.join(__dirname, "telegram-sources.json");
+const DESTINATION_FILE = path.join(__dirname, "telegram-destinations.json");
 const SETTINGS_FILE = path.join(__dirname, "telegram-settings.json");
 const SOURCE_MANAGER_PAGE = path.join(__dirname, "telegram-source-manager.html");
 const SOURCE_MANAGER_CLIENT = path.join(__dirname, "telegram-source-manager-client.js");
@@ -43,6 +44,10 @@ const DICTIONARY_SORT_SCRIPT = path.join(__dirname, "dictionary-sort.js");
 // Maps single Arabic words to their Hebrew-script transliterations and translations.
 const TRANSLITERATION_DICTIONARY_FILE = path.join(__dirname, "transliteration-dictionary.json");
 const ENV_SOURCE_URLS = (process.env.TELEGRAM_SOURCE_URLS || "")
+  .split(",")
+  .map((value) => value.trim())
+  .filter(Boolean);
+const ENV_DESTINATION_URLS = (process.env.TELEGRAM_DESTINATION_URL || "")
   .split(",")
   .map((value) => value.trim())
   .filter(Boolean);
@@ -368,6 +373,86 @@ function sendSupplementReply(client, destination, message, replyToMessageId) {
   });
 }
 
+// Moves the progress of a message queued before multiple destinations existed
+// to the destination it was being sent to.
+function migrateLegacyDelivery(item, legacyDestinationKey) {
+  const hasLegacyProgress =
+    Number.isInteger(item.originalForwardedMessageId) && item.originalForwardedMessageId > 0;
+  if (hasLegacyProgress && legacyDestinationKey) {
+    item.deliveries = item.deliveries || {};
+    item.deliveries[legacyDestinationKey] = item.deliveries[legacyDestinationKey] || {
+      forwardedMessageId: item.originalForwardedMessageId,
+      sentChunks: item.hebrewSupplementSentChunks || 0,
+    };
+  }
+  const changed =
+    "originalForwardedMessageId" in item ||
+    "originalForwarded" in item ||
+    "hebrewSupplementSentChunks" in item;
+  delete item.originalForwardedMessageId;
+  delete item.originalForwarded;
+  delete item.hebrewSupplementSentChunks;
+  return changed;
+}
+
+// Sends one queued message to every destination that has not received it yet.
+// Progress is saved per destination, so a failure in one group never causes
+// a message to be sent twice to the others.
+async function deliverToDestinations({
+  client,
+  item,
+  source,
+  destinations,
+  buildSupplement,
+  saveProgress,
+  logger = console,
+}) {
+  item.deliveries = item.deliveries || {};
+  let supplementChunks = null;
+  for (const destination of destinations) {
+    const delivery = item.deliveries[destination.key] || {};
+    item.deliveries[destination.key] = delivery;
+    if (delivery.done) continue;
+    try {
+      if (!Number.isInteger(delivery.forwardedMessageId) || delivery.forwardedMessageId < 1) {
+        const forwardedMessages = await client.forwardMessages(destination.entity, {
+          messages: [item.messageId],
+          fromPeer: source,
+        });
+        delivery.forwardedMessageId = getForwardedMessageId(forwardedMessages);
+        saveProgress();
+      }
+
+      if (item.text && item.text.trim()) {
+        if (!supplementChunks) supplementChunks = chunkText(await buildSupplement());
+        for (let i = delivery.sentChunks || 0; i < supplementChunks.length; i++) {
+          await sendSupplementReply(
+            client,
+            destination.entity,
+            supplementChunks[i],
+            delivery.forwardedMessageId
+          );
+          delivery.sentChunks = i + 1;
+          saveProgress();
+        }
+      }
+      delivery.done = true;
+      saveProgress();
+    } catch (error) {
+      if (!delivery.forwardedMessageId && isInvalidMessageIdError(error)) {
+        return { complete: false, invalidMessageError: error };
+      }
+      logger.error(
+        `שליחה אל "${destination.name}" נכשלה; תנוסה שוב בשליחה הבאה: ${error.message}`
+      );
+    }
+  }
+  return {
+    complete: destinations.every((destination) => item.deliveries[destination.key].done),
+    invalidMessageError: null,
+  };
+}
+
 function formatHebrewSupplement(transliteration, translation) {
   const sections = [];
   if (transliteration) {
@@ -509,7 +594,23 @@ async function main() {
   let nextSendAt;
 
   let configuredSourceUrls = loadSourceUrls(SOURCE_FILE, ENV_SOURCE_URLS, parseTelegramLink);
+  let configuredDestinationUrls = loadSourceUrls(
+    DESTINATION_FILE,
+    ENV_DESTINATION_URLS,
+    parseTelegramLink,
+    "קבוצות היעד"
+  );
   const state = loadState();
+  const legacyDestinationKey = ENV_DESTINATION_URLS.length
+    ? sourceKey(normalizeSourceUrl(ENV_DESTINATION_URLS[0]), parseTelegramLink)
+    : null;
+  if (
+    state.pendingItems
+      .map((item) => migrateLegacyDelivery(item, legacyDestinationKey))
+      .some(Boolean)
+  ) {
+    saveState(state);
+  }
   const storedSession = fs.existsSync(SESSION_FILE) ? fs.readFileSync(SESSION_FILE, "utf8").trim() : "";
   const client = new TelegramClient(new StringSession(storedSession), apiId, apiHash, {
     connectionRetries: 5,
@@ -523,10 +624,7 @@ async function main() {
   });
   fs.writeFileSync(SESSION_FILE, client.session.save(), "utf8");
 
-  const destinationLink = process.env.TELEGRAM_DESTINATION_URL;
-  if (!destinationLink) throw new Error("יש להגדיר TELEGRAM_DESTINATION_URL בקובץ .env.");
-  const destination = await joinTelegramLink(client, destinationLink);
-  const destinationName = destination.title || destination.username || "יעד Telegram";
+  const activeDestinations = new Map();
   const sourceEntities = new Map();
   const activeSources = new Map();
   let dictionaryCollectionQueue = Promise.resolve();
@@ -652,11 +750,66 @@ async function main() {
     return { url: subscription.link, name: subscription.name, preservedCount };
   }
 
+  async function connectDestination(link, key) {
+    if (activeDestinations.has(key)) {
+      throw sourceManagerError(409, "הקבוצה כבר נמצאת ברשימת היעדים.");
+    }
+    const entity = await joinTelegramLink(client, link);
+    const entityId = String(entity.id);
+    if ([...activeDestinations.values()].some((destination) => destination.entityId === entityId)) {
+      throw sourceManagerError(409, "הקבוצה כבר נמצאת ברשימת היעדים דרך קישור אחר.");
+    }
+    const destination = {
+      key,
+      link,
+      name: entity.title || entity.username || link,
+      entity,
+      entityId,
+    };
+    activeDestinations.set(key, destination);
+    console.log(`יעד: ${destination.name}`);
+    return destination;
+  }
+
+  async function addManagedDestination(value) {
+    const { link, key } = parseManagedSource(value);
+    const destination = await connectDestination(link, key);
+    const nextUrls = [...configuredDestinationUrls, link];
+    try {
+      saveSourceUrls(DESTINATION_FILE, nextUrls);
+    } catch (error) {
+      activeDestinations.delete(key);
+      throw new Error(`קבוצת היעד נוספה זמנית אך לא ניתן לשמור את הרשימה: ${error.message}`);
+    }
+    configuredDestinationUrls = nextUrls;
+    return { url: link, name: destination.name };
+  }
+
+  function removeManagedDestination(value) {
+    const { key } = parseManagedSource(value);
+    const destination = activeDestinations.get(key);
+    if (!destination) {
+      throw sourceManagerError(404, "הקבוצה אינה נמצאת ברשימת היעדים.");
+    }
+    const nextUrls = configuredDestinationUrls.filter(
+      (url) => sourceKey(url, parseTelegramLink) !== key
+    );
+    saveSourceUrls(DESTINATION_FILE, nextUrls);
+    activeDestinations.delete(key);
+    configuredDestinationUrls = nextUrls;
+    return { url: destination.link, name: destination.name };
+  }
+
   let sourceMutationQueue = Promise.resolve();
   function queueSourceMutation(action) {
     const operation = sourceMutationQueue.then(action);
     sourceMutationQueue = operation.catch(() => {});
     return operation;
+  }
+
+  for (const destinationUrl of configuredDestinationUrls) {
+    const { link, key } = parseManagedSource(destinationUrl);
+    await connectDestination(link, key);
   }
 
   for (const sourceUrl of configuredSourceUrls) {
@@ -689,6 +842,10 @@ async function main() {
     listSources: () => listManagedSources(activeSources),
     addSource: (url) => queueSourceMutation(() => addManagedSource(url)),
     removeSource: (url) => queueSourceMutation(() => removeManagedSource(url)),
+    listDestinations: () =>
+      [...activeDestinations.values()].map(({ link, name }) => ({ url: link, name })),
+    addDestination: (url) => queueSourceMutation(() => addManagedDestination(url)),
+    removeDestination: (url) => queueSourceMutation(() => removeManagedDestination(url)),
     listDictionary: () => listDictionaryEntries(TRANSLITERATION_DICTIONARY_FILE),
     addDictionaryEntry: (entry) =>
       addDictionaryEntry(TRANSLITERATION_DICTIONARY_FILE, entry),
@@ -704,6 +861,7 @@ async function main() {
       nextSendAt,
       sending,
       intervalMinutes,
+      destinationCount: activeDestinations.size,
       dictionarySync: dictionarySync.getStatus(),
     }),
     resolveDictionaryConflicts: (choices) => dictionarySync.resolveConflicts(choices),
@@ -723,10 +881,20 @@ async function main() {
     console.log("לא מוגדרות קבוצות מקור. הוסף קבוצות דרך הממשק המקומי.");
   }
 
+  let warnedNoDestinations = false;
   async function forwardPendingMessages() {
     if (sending || !state.pendingItems.length) return;
+    if (!activeDestinations.size) {
+      if (!warnedNoDestinations) {
+        console.log("אין קבוצות יעד. ההודעות נשמרות בתור עד שתוסיף יעד בלשונית 'קבוצות יעד'.");
+        warnedNoDestinations = true;
+      }
+      return;
+    }
+    warnedNoDestinations = false;
     sending = true;
     let forwarded = 0;
+    const destinations = [...activeDestinations.values()];
     try {
       await dictionaryCollectionQueue;
       for (const group of groupPendingMessages([...state.pendingItems])) {
@@ -736,10 +904,8 @@ async function main() {
         for (const item of group.items) {
           const pendingItem = state.pendingItems.find((queued) => queued.id === item.id);
           if (!pendingItem) continue;
+          const context = `מקור "${pendingItem.source || group.sourceId}", הודעה ${item.messageId}`;
 
-          let forwardingOriginal =
-            !Number.isInteger(pendingItem.originalForwardedMessageId) ||
-            pendingItem.originalForwardedMessageId < 1;
           try {
             if (item.text && item.text.trim()) {
               await collectUnknownDictionaryWords(
@@ -749,73 +915,59 @@ async function main() {
               );
             }
 
-            if (forwardingOriginal) {
-              const forwardedMessages = await client.forwardMessages(destination, {
-                messages: [item.messageId],
-                fromPeer: source,
-              });
-              pendingItem.originalForwardedMessageId =
-                getForwardedMessageId(forwardedMessages);
-              pendingItem.originalForwarded = true;
-              forwardingOriginal = false;
-              saveState(state);
-            }
+            const result = await deliverToDestinations({
+              client,
+              item: Object.assign(pendingItem, { messageId: item.messageId }),
+              source,
+              destinations,
+              saveProgress: () => saveState(state),
+              buildSupplement: async () => {
+                if (!hasHebrewSupplementTranslation(pendingItem.hebrewSupplementText || "")) {
+                  const dictionary = loadTransliterationDictionary();
+                  const transliteration = transliterateArabicToHebrew(item.text, dictionary);
+                  const translation = await translateWithDictionary(item.text, dictionary);
+                  pendingItem.hebrewSupplementText = formatHebrewSupplement(
+                    transliteration,
+                    translation
+                  );
+                  for (const delivery of Object.values(pendingItem.deliveries || {})) {
+                    if (!delivery.done) delivery.sentChunks = 0;
+                  }
+                  saveState(state);
+                }
+                return pendingItem.hebrewSupplementText;
+              },
+            });
 
-            if (item.text && item.text.trim()) {
-              if (!hasHebrewSupplementTranslation(pendingItem.hebrewSupplementText || "")) {
-                const dictionary = loadTransliterationDictionary();
-                const transliteration = transliterateArabicToHebrew(item.text, dictionary);
-                const translation = await translateWithDictionary(item.text, dictionary);
-                pendingItem.hebrewSupplementText = formatHebrewSupplement(
-                  transliteration,
-                  translation
-                );
-                pendingItem.hebrewSupplementSentChunks = 0;
-                saveState(state);
-              }
-
-              const chunks = chunkText(pendingItem.hebrewSupplementText);
-              const sentChunks = pendingItem.hebrewSupplementSentChunks || 0;
-              for (let i = sentChunks; i < chunks.length; i++) {
-                await sendSupplementReply(
-                  client,
-                  destination,
-                  chunks[i],
-                  pendingItem.originalForwardedMessageId
-                );
-                pendingItem.hebrewSupplementSentChunks = i + 1;
-                saveState(state);
-              }
-            }
-
-            state.pendingItems = state.pendingItems.filter((queued) => queued.id !== item.id);
-            state.seenIds.push(item.id);
-            saveState(state);
-            forwarded++;
-          } catch (error) {
-            const context = `מקור "${pendingItem.source || group.sourceId}", הודעה ${item.messageId}`;
-            if (forwardingOriginal && isInvalidMessageIdError(error)) {
+            if (result.invalidMessageError) {
               state.failedItems.push({
                 ...pendingItem,
                 failedAt: new Date().toISOString(),
-                failureReason: error.message,
+                failureReason: result.invalidMessageError.message,
               });
               state.pendingItems = state.pendingItems.filter((queued) => queued.id !== item.id);
               state.seenIds.push(item.id);
               saveState(state);
               console.error(
-                `Telegram דחה את ${context} כמזהה לא תקין; ההודעה נשמרה ברשימת failedItems ולא תועבר שוב: ${error.message}`
+                `Telegram דחה את ${context} כמזהה לא תקין; ההודעה נשמרה ברשימת failedItems ולא תועבר שוב: ${result.invalidMessageError.message}`
               );
-            } else {
-              console.error(
-                `שליחת ${context} נכשלה; ההודעה נשארה בתור לניסיון חוזר: ${error.message}`
-              );
+            } else if (result.complete) {
+              state.pendingItems = state.pendingItems.filter((queued) => queued.id !== item.id);
+              state.seenIds.push(item.id);
+              saveState(state);
+              forwarded++;
             }
+          } catch (error) {
+            console.error(
+              `שליחת ${context} נכשלה; ההודעה נשארה בתור לניסיון חוזר: ${error.message}`
+            );
           }
         }
       }
       if (forwarded) {
-        console.log(`הועברו ${forwarded} הודעות מקוריות אל ${destinationName}, עם תעתיק ותרגום לעברית.`);
+        console.log(
+          `הועברו ${forwarded} הודעות אל ${destinations.length} קבוצות יעד, עם תעתיק ותרגום לעברית.`
+        );
       }
     } catch (error) {
       console.error("העברת הודעות נכשלה; ההודעות שלא הועברו נשמרו לניסיון חוזר:", error.message);
@@ -824,7 +976,9 @@ async function main() {
     }
   }
 
-  console.log(`Userbot פעיל. יעביר הודעות מקוריות אל ${destinationName} כל ${intervalMinutes} דקות.`);
+  console.log(
+    `Userbot פעיל. יעביר הודעות אל ${activeDestinations.size} קבוצות יעד כל ${intervalMinutes} דקות.`
+  );
   console.log(`מקורות מחוברים: ${activeSources.size}. הודעות חדשות בלבד, כולל מדיה.`);
   let lastNonInteractiveUpdate = 0;
   const clearCountdown = () => {
@@ -865,6 +1019,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  deliverToDestinations,
+  migrateLegacyDelivery,
   formatCountdown,
   formatHebrewSupplement,
   collectUnknownDictionaryWords,

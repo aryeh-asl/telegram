@@ -399,3 +399,47 @@ test("forwards dictionary sync conflict choices from the same origin only", asyn
   );
   assert.equal((await post({ choices: many })).status, 200);
 });
+
+test("manages destination groups from the same origin only", async (t) => {
+  const destinations = [];
+  const server = await createSourceManagerServer({
+    port: 0,
+    pageFile: path.join(__dirname, "..", "telegram-source-manager.html"),
+    scriptFile: path.join(__dirname, "..", "telegram-source-manager-client.js"),
+    dictionarySortScriptFile: path.join(__dirname, "..", "dictionary-sort.js"),
+    listDestinations: () => destinations,
+    addDestination: async (url) => {
+      const destination = { url, name: "Destination" };
+      destinations.push(destination);
+      return destination;
+    },
+    removeDestination: async (url) => {
+      const index = destinations.findIndex((destination) => destination.url === url);
+      return destinations.splice(index, 1)[0];
+    },
+  });
+  t.after(() => new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const send = (method, url, headers = { Origin: origin }) =>
+    fetch(`${origin}/api/destinations`, {
+      method,
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify({ url }),
+    });
+
+  const pageHtml = await (await fetch(origin)).text();
+  assert.match(pageHtml, /id="destinations-tab"/);
+  assert.match(pageHtml, /id="destination-form"/);
+
+  assert.equal((await send("POST", "https://t.me/first", {})).status, 403);
+  assert.equal((await send("POST", "https://t.me/first")).status, 200);
+  assert.equal((await send("POST", "https://t.me/second")).status, 200);
+  assert.deepEqual(
+    (await (await fetch(`${origin}/api/destinations`)).json()).destinations.map((d) => d.url),
+    ["https://t.me/first", "https://t.me/second"]
+  );
+  assert.equal((await send("DELETE", "https://t.me/first")).status, 200);
+  assert.deepEqual(destinations.map((d) => d.url), ["https://t.me/second"]);
+});
