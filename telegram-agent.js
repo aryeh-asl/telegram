@@ -338,6 +338,10 @@ async function translateWithDictionary(
   return leadingWhitespace + translation + trailingWhitespace;
 }
 
+// Words already reported as still lacking a translation, so a word that
+// appears in many messages is reported once per run.
+const reportedUntranslatedWords = new Set();
+
 async function collectUnknownDictionaryWords(
   text,
   dictionary,
@@ -346,6 +350,7 @@ async function collectUnknownDictionaryWords(
     translateWord = translateToHebrew,
     transliterateWord = (word) => transliterateArabicToHebrew(word, dictionary),
     logger = console,
+    reportedWords = reportedUntranslatedWords,
   }
 ) {
   const words = text.match(/[\p{L}\p{M}\u0640]+/gu) || [];
@@ -366,7 +371,7 @@ async function collectUnknownDictionaryWords(
 
   for (const word of unknownWords.values()) {
     try {
-      addUnapprovedDictionaryEntry(dictionaryFile, {
+      const added = addUnapprovedDictionaryEntry(dictionaryFile, {
         word,
         transliteration: transliterateWord(word),
       });
@@ -374,10 +379,22 @@ async function collectUnknownDictionaryWords(
       try {
         const translation = await translateWord(word);
         updateDictionaryTranslation(dictionaryFile, word, translation);
+        reportedWords.delete(normalizeArabicWord(word));
       } catch (error) {
-        logger.error(
-          `המילה "${word}" נוספה למילון ללא תרגום מאושר; תרגום אוטומטי נכשל: ${error.message}`
-        );
+        // Not a system error: the word stays starred in the dictionary
+        // without a translation, and is tried again in later messages.
+        const key = normalizeArabicWord(word);
+        if (added) {
+          logger.log(
+            `המילה "${word}" נוספה למילון בלי תרגום (מסומנת בכוכבית), כי התרגום האוטומטי נכשל: ${error.message}`
+          );
+          reportedWords.add(key);
+        } else if (!reportedWords.has(key)) {
+          logger.log(
+            `המילה "${word}" כבר נמצאת במילון בלי תרגום, והתרגום האוטומטי נכשל שוב: ${error.message} אפשר להוסיף לה תרגום ידנית במילון.`
+          );
+          reportedWords.add(key);
+        }
       }
     } catch (error) {
       logger.error(`לא ניתן להוסיף את המילה "${word}" למילון: ${error.message}`);
