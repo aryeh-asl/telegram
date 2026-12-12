@@ -12,6 +12,7 @@ const letterTabs = document.querySelector("#letter-tabs");
 const filterSummary = document.querySelector("#filter-summary");
 const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
 const canEdit = document.querySelector('meta[name="can-edit"]').content === "true";
+const isAdmin = document.querySelector('meta[name="is-admin"]').content === "true";
 const collator = new Intl.Collator("he", { sensitivity: "base" });
 let dictionaryState = { revision: 0, entries: {} };
 let selectedLetter = "all";
@@ -187,6 +188,16 @@ function renderEntries() {
     values.className = "muted";
     values.textContent = `תעתיק: ${entry.transliteration} · תרגום: ${entry.translation || "לא הוגדר"}`;
     details.append(wordLine, values);
+    const pendingUsers = (dictionaryState.pendingChanges || {})[word];
+    if (pendingUsers) {
+      const note = document.createElement("div");
+      item.classList.add("pending-change");
+      note.className = "pending-note";
+      note.textContent = isAdmin
+        ? `ממתין לאישור מנהל · נערך ע"י ${pendingUsers.join(", ")}`
+        : "ממתין לאישור מנהל";
+      details.append(note);
+    }
 
     actions.className = "entry-actions";
     editButton.type = "button";

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token }}">
     <meta name="can-edit" content="{{ 'true' if can_edit else 'false' }}">
+    <meta name="is-admin" content="{{ 'true' if is_admin else 'false' }}">
     <title>המילון המשותף</title>
     <style>
       :root { color-scheme: light; font-family: "Segoe UI", Arial, sans-serif; color: #172033; background: #f4f6fb; }
@@ -33,6 +34,10 @@
       .entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       .word { font-weight: 700; }
       .unapproved { color: #a52e3e; }
+      #entries li.pending-change { margin: 2px -10px; padding: 12px 10px; border-radius: 8px; background: #e9f7ee; }
+      #entries li.pending-change .word { color: #1f7a3f; }
+      .pending-note { margin-top: 4px; color: #1f7a3f; font-size: 0.9em; }
+      .changes-link { padding: 3px 10px; border-radius: 999px; background: #e9f7ee; color: #1f7a3f; font-weight: 600; text-decoration: none; }
       .muted { color: #58657b; }
       .dictionary-search { display: grid; gap: 5px; margin-top: 24px; }
       .dictionary-search input { padding: 10px; border: 1px solid #bac4d5; border-radius: 7px; font: inherit; }
@@ -75,7 +80,8 @@
         <div class="account-bar">
           <span>מחובר כ-<strong>{{ user.username }}</strong></span>
           <span class="role-badge">{{ role_label }}</span>
-          {% if is_admin %}<a href="{{ url_for('users_page') }}">ניהול משתמשים</a>{% endif %}
+          {% if is_admin %}<a href="{{ url_for('users_page') }}">ניהול משתמשים</a>
+          <a class="changes-link" href="{{ url_for('changes_page') }}">שינויים לאישור ({{ pending_count }})</a>{% endif %}
           {% if not user.builtin %}<a href="{{ url_for('account') }}">החלפת סיסמה</a>{% endif %}
           <form method="post" action="{{ url_for('logout') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
