@@ -2,6 +2,9 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
   deliverToDestinations,
+  holdPendingItem,
+  listHeldItems,
+  resolveHeldItem,
   getForwardedMessageId,
   migrateLegacyDelivery,
   sendSupplementReply,
@@ -49,7 +52,7 @@ test("sends each message and its translation reply to every destination", async 
     saveProgress: () => saves++,
   });
 
-  assert.deepEqual(result, { complete: true, invalidMessageError: null });
+  assert.deepEqual(result, { complete: true, invalidMessageError: null, errors: [] });
   assert.equal(builds, 1);
   assert.deepEqual(
     client.calls.map((call) => [call.type, call.to, call.replyTo]),
@@ -67,7 +70,6 @@ test("sends each message and its translation reply to every destination", async 
 
 test("a failing destination is retried later without resending to the others", async () => {
   const item = { messageId: 7, text: "مرحبا" };
-  const errors = [];
   const first = await deliverToDestinations({
     client: fakeClient({ failReplyTo: new Set(["second"]) }),
     item,
@@ -75,11 +77,9 @@ test("a failing destination is retried later without resending to the others", a
     destinations,
     buildSupplement: async () => "תרגום",
     saveProgress() {},
-    logger: { error: (message) => errors.push(message) },
   });
   assert.equal(first.complete, false);
-  assert.equal(errors.length, 1);
-  assert.match(errors[0], /Second/);
+  assert.deepEqual(first.errors, [{ destination: "Second", message: "FLOOD_WAIT" }]);
 
   const retryClient = fakeClient();
   const second = await deliverToDestinations({
@@ -179,4 +179,106 @@ test("uses the forwarded destination message as the Hebrew supplement reply targ
 test("rejects a forwarded response without a usable destination message id", () => {
   assert.throws(() => getForwardedMessageId([]), /מזהה/);
   assert.throws(() => getForwardedMessageId([{ id: 0 }]), /מזהה/);
+});
+
+test("reports a translation failure for every destination still waiting", async () => {
+  const item = { messageId: 7, text: "مرحبا" };
+  const result = await deliverToDestinations({
+    client: fakeClient(),
+    item,
+    source: "source",
+    destinations,
+    buildSupplement: async () => {
+      throw new Error("LibreTranslate לא החזיר טקסט בעברית");
+    },
+    saveProgress() {},
+  });
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.errors.map((error) => error.destination), ["First", "Second"]);
+  // The original was forwarded; only the translation reply is still missing.
+  assert.equal(item.deliveries["username:first"].forwardedMessageId, 100);
+});
+
+function heldState() {
+  const item = {
+    id: "1:7",
+    source: "ASIS",
+    text: "مرحبا",
+    date: 1_700_000_000,
+    hebrewSupplementText: "old",
+    deliveries: {
+      "username:first": { forwardedMessageId: 100, sentChunks: 1, done: true },
+      "username:second": { forwardedMessageId: 101, sentChunks: 1 },
+    },
+  };
+  holdPendingItem(item, [{ destination: "Second", message: "FLOOD_WAIT" }], 42);
+  return { pendingItems: [item, { id: "1:8", text: "" }], seenIds: [], failedItems: [] };
+}
+
+const transliterate = (text) => (text ? "מַרְחַבָּא" : "");
+
+test("lists held messages with their error and delivery progress", () => {
+  const state = heldState();
+  assert.deepEqual(listHeldItems(state.pendingItems, destinations, transliterate), [{
+    id: "1:7",
+    source: "ASIS",
+    sourceUrl: "",
+    text: "مرحبا",
+    date: 1_700_000_000_000,
+    problem: { at: 42, errors: [{ destination: "Second", message: "FLOOD_WAIT" }] },
+    transliteration: "מַרְחַבָּא",
+    deliveredTo: ["First"],
+    waitingFor: ["Second"],
+  }]);
+});
+
+test("a manual translation releases the message and resends only the reply", () => {
+  const state = heldState();
+  const message = resolveHeldItem(
+    state,
+    { id: "1:7", action: "translation", translation: "  שלום  " },
+    transliterate
+  );
+  const item = state.pendingItems[0];
+  assert.match(message, /בשליחה הבאה/);
+  assert.equal(item.held, undefined);
+  assert.equal(item.problem, undefined);
+  assert.equal(item.hebrewSupplementText, "תעתיק פונטי מקורב לעברית:\nמַרְחַבָּא\n\nתרגום לעברית:\nשלום");
+  assert.equal(item.deliveries["username:first"].sentChunks, 1);
+  assert.equal(item.deliveries["username:second"].sentChunks, 0);
+  assert.throws(
+    () => resolveHeldItem(state, { id: "1:7", action: "retry" }, transliterate),
+    /כבר אינה ממתינה/
+  );
+});
+
+test("held messages can be sent without translation, retried, or discarded", () => {
+  let state = heldState();
+  resolveHeldItem(state, { id: "1:7", action: "no-translation" }, transliterate);
+  assert.match(state.pendingItems[0].hebrewSupplementText, /ללא תרגום/);
+
+  state = heldState();
+  resolveHeldItem(state, { id: "1:7", action: "retry" }, transliterate);
+  assert.equal(state.pendingItems[0].held, undefined);
+  assert.equal(state.pendingItems[0].hebrewSupplementText, "old");
+
+  state = heldState();
+  resolveHeldItem(state, { id: "1:7", action: "discard" }, transliterate);
+  assert.deepEqual(state.pendingItems.map((item) => item.id), ["1:8"]);
+  assert.deepEqual(state.seenIds, ["1:7"]);
+});
+
+test("rejects an empty or non-Hebrew manual translation and unknown actions", () => {
+  const state = heldState();
+  for (const translation of ["", "   ", "hello"]) {
+    assert.throws(
+      () => resolveHeldItem(state, { id: "1:7", action: "translation", translation }, transliterate),
+      /תרגום בעברית/
+    );
+  }
+  assert.throws(
+    () => resolveHeldItem(state, { id: "1:7", action: "explode" }, transliterate),
+    /אינה מוכרת/
+  );
+  assert.equal(state.pendingItems[0].held, true);
 });

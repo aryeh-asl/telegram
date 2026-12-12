@@ -2,6 +2,12 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 
+const PAGE_SECURITY_HEADERS = {
+  "Cache-Control": "no-store",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
+  "X-Content-Type-Options": "nosniff",
+};
+
 function normalizeSourceUrl(value) {
   if (typeof value !== "string" || !value.trim()) {
     throw new Error("יש להזין קישור לקבוצת Telegram.");
@@ -195,6 +201,10 @@ function createSourceManagerServer({
   getSystemStatus,
   updateIntervalMinutes,
   resolveDictionaryConflicts,
+  listHeldMessages,
+  resolveHeldMessage,
+  heldPageFile = path.join(__dirname, "telegram-held-messages.html"),
+  heldScriptFile = path.join(__dirname, "telegram-held-messages-client.js"),
 }) {
   const server = http.createServer(async (request, response) => {
     const address = request.socket.remoteAddress;
@@ -266,6 +276,45 @@ function createSourceManagerServer({
         });
         response.end(script);
         return;
+      }
+      if (request.method === "GET" && pathname === "/held") {
+        const page = fs
+          .readFileSync(heldPageFile, "utf8")
+          .replace("__TELEGRAM_CONTROL_PORT__", String(controlPanelPort));
+        response.writeHead(200, {
+          ...PAGE_SECURITY_HEADERS,
+          "Content-Type": "text/html; charset=utf-8",
+        });
+        response.end(page);
+        return;
+      }
+      if (request.method === "GET" && pathname === "/telegram-held-messages-client.js") {
+        response.writeHead(200, {
+          ...PAGE_SECURITY_HEADERS,
+          "Content-Type": "application/javascript; charset=utf-8",
+        });
+        response.end(fs.readFileSync(heldScriptFile, "utf8"));
+        return;
+      }
+      if (pathname === "/api/held-messages" && listHeldMessages) {
+        if (request.method === "GET") {
+          writeJson(response, 200, { messages: listHeldMessages() });
+          return;
+        }
+        if (request.method === "POST") {
+          if (!hasExpectedOrigin(request, expectedHost)) {
+            writeJson(response, 403, { error: "מקור הבקשה אינו מאושר." });
+            return;
+          }
+          const body = await readJsonBody(request, 64 * 1024);
+          const message = await resolveHeldMessage({
+            id: body.id,
+            action: body.action,
+            translation: body.translation,
+          });
+          writeJson(response, 200, { message });
+          return;
+        }
       }
       if (request.method === "GET" && pathname === "/api/sources") {
         writeJson(response, 200, { sources: listSources() });

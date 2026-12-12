@@ -9,6 +9,7 @@ const telegramQueue = document.querySelector("#telegram-queue");
 const dictionaryCount = document.querySelector("#dictionary-count");
 const dictionaryDetail = document.querySelector("#dictionary-detail");
 const managerLink = document.querySelector("#manager-link");
+const heldLink = document.querySelector("#held-link");
 const authPanel = document.querySelector("#auth-panel");
 const authTitle = document.querySelector("#auth-title");
 const authHint = document.querySelector("#auth-hint");
@@ -136,6 +137,12 @@ function renderStatus(status) {
     dictionaryDetail.classList.remove("service-error");
   }
 
+  const heldCount = status.telegram.managerReady ? status.telegram.heldCount || 0 : 0;
+  heldLink.hidden = !heldCount;
+  heldLink.href = status.telegram.heldUrl || "";
+  heldLink.textContent = heldCount === 1
+    ? "הודעה אחת לא נשלחה וממתינה להחלטתך. לחץ לפתיחה בחלון נפרד"
+    : `${heldCount} הודעות לא נשלחו וממתינות להחלטתך. לחץ לפתיחה בחלון נפרד`;
   managerLink.hidden = !status.telegram.managerReady;
   managerLink.href = status.telegram.managerUrl;
 

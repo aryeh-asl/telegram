@@ -443,3 +443,40 @@ test("manages destination groups from the same origin only", async (t) => {
   assert.equal((await send("DELETE", "https://t.me/first")).status, 200);
   assert.deepEqual(destinations.map((d) => d.url), ["https://t.me/second"]);
 });
+
+test("serves the held messages window and forwards decisions from the same origin", async (t) => {
+  const decisions = [];
+  const server = await createSourceManagerServer({
+    port: 0,
+    pageFile: path.join(__dirname, "..", "telegram-source-manager.html"),
+    scriptFile: path.join(__dirname, "..", "telegram-source-manager-client.js"),
+    dictionarySortScriptFile: path.join(__dirname, "..", "dictionary-sort.js"),
+    listHeldMessages: () => [{ id: "1:7" }],
+    resolveHeldMessage: async (decision) => {
+      decisions.push(decision);
+      return "ההודעה תישלח בשליחה הבאה.";
+    },
+  });
+  t.after(() => new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+
+  const page = await fetch(`${origin}/held`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /telegram-held-messages-client\.js/);
+  assert.equal((await fetch(`${origin}/telegram-held-messages-client.js`)).status, 200);
+  assert.deepEqual((await (await fetch(`${origin}/api/held-messages`)).json()).messages, [{ id: "1:7" }]);
+
+  const post = (headers) => fetch(`${origin}/api/held-messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify({ id: "1:7", action: "translation", translation: "ש".repeat(3000) }),
+  });
+  assert.equal((await post({})).status, 403);
+  const accepted = await post({ Origin: origin });
+  assert.equal(accepted.status, 200);
+  assert.match((await accepted.json()).message, /בשליחה הבאה/);
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0].action, "translation");
+});
