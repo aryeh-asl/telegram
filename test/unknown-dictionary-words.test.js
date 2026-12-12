@@ -67,15 +67,23 @@ test("keeps a starred entry when word translation fails and retries it on later 
   const dictionaryFile = createDictionaryFile(t);
   const dictionary = loadTransliterationDictionary(dictionaryFile);
   const errors = [];
+  const notes = [];
+  const reportedWords = new Set();
+  const failingRun = (text) => collectUnknownDictionaryWords(
+    text,
+    loadTransliterationDictionary(dictionaryFile),
+    {
+      dictionaryFile,
+      translateWord: async () => {
+        throw new Error("LibreTranslate unavailable");
+      },
+      transliterateWord: () => "מַדִינָה",
+      logger: { error: (message) => errors.push(message), log: (message) => notes.push(message) },
+      reportedWords,
+    }
+  );
 
-  await collectUnknownDictionaryWords("مدينة", dictionary, {
-    dictionaryFile,
-    translateWord: async () => {
-      throw new Error("LibreTranslate unavailable");
-    },
-    transliterateWord: () => "מַדִינָה",
-    logger: { error: (message) => errors.push(message) },
-  });
+  await failingRun("مدينة");
 
   assert.deepEqual(listTransliterationDictionaryEntries(dictionaryFile), [
     {
@@ -85,7 +93,32 @@ test("keeps a starred entry when word translation fails and retries it on later 
       approved: false,
     },
   ]);
-  assert.equal(errors.length, 1);
+  // A failed word translation is a note, not an error.
+  assert.equal(errors.length, 0);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /נוספה למילון בלי תרגום/);
+
+  // The same word in later messages: not "added" again, and reported once.
+  await failingRun("مدينة");
+  await failingRun("مَدِينَة");
+  assert.equal(listTransliterationDictionaryEntries(dictionaryFile).length, 1);
+  assert.equal(notes.length, 1);
+
+  // A word that was already in the dictionary is reported as such.
+  const otherRun = new Set();
+  await collectUnknownDictionaryWords("مدينة", loadTransliterationDictionary(dictionaryFile), {
+    dictionaryFile,
+    translateWord: async () => {
+      throw new Error("LibreTranslate unavailable");
+    },
+    transliterateWord: () => "מַדִינָה",
+    logger: { error: (message) => errors.push(message), log: (message) => notes.push(message) },
+    reportedWords: otherRun,
+  });
+  assert.equal(notes.length, 2);
+  assert.match(notes[1], /כבר נמצאת במילון בלי תרגום/);
+  assert.equal(errors.length, 0);
+
   assert.equal(addUnapprovedDictionaryEntry(dictionaryFile, {
     word: "مَدِينَة",
     transliteration: "מַדִינָה",
