@@ -11,6 +11,13 @@ const sendCountdown = document.querySelector("#send-countdown");
 const pendingCount = document.querySelector("#pending-count");
 const dictionarySyncStatus = document.querySelector("#dictionary-sync-status");
 const sendingIndicator = document.querySelector("#sending-indicator");
+const syncConflicts = document.querySelector("#sync-conflicts");
+const conflictList = document.querySelector("#conflict-list");
+const conflictsStatus = document.querySelector("#conflicts-status");
+const conflictsAllLocal = document.querySelector("#conflicts-all-local");
+const conflictsAllRemote = document.querySelector("#conflicts-all-remote");
+let currentConflicts = [];
+let renderedConflictsKey = "";
 const dictionaryForm = document.querySelector("#dictionary-form");
 const dictionaryOriginalWord = document.querySelector("#dictionary-original-word");
 const dictionaryWord = document.querySelector("#dictionary-word");
@@ -225,10 +232,103 @@ function renderDictionarySyncStatus(sync) {
     synced: "מסונכרן",
     pending: "יש שינויים ממתינים",
     offline: "לא זמין — נשמר מקומית",
+    conflicts: `ממתין לאישורך (${(sync.conflicts || []).length} מילים)`,
   };
   dictionarySyncStatus.textContent = labels[sync.state] || "מצב לא ידוע";
   dictionarySyncStatus.title = sync.error || "";
 }
+
+function formatConflictValue(value) {
+  if (value === null || value === undefined) return "המילה נמחקה כאן";
+  if (typeof value === "string") return `תעתיק: ${value}`;
+  const parts = [`תעתיק: ${value.transliteration || ""}`];
+  parts.push(`תרגום: ${value.translation || "לא הוגדר"}`);
+  if (value.approved === false) parts.push("לא מאושרת");
+  return parts.join(" · ");
+}
+
+function renderDictionaryConflicts(sync) {
+  const conflicts = sync && sync.state === "conflicts" ? sync.conflicts || [] : [];
+  const key = JSON.stringify(conflicts);
+  if (key === renderedConflictsKey) return;
+  renderedConflictsKey = key;
+  currentConflicts = conflicts;
+  syncConflicts.hidden = !conflicts.length;
+  conflictList.replaceChildren();
+
+  for (const conflict of conflicts) {
+    const item = document.createElement("li");
+    const word = document.createElement("div");
+    const options = document.createElement("div");
+    word.className = "conflict-word";
+    word.textContent = conflict.word;
+    options.className = "conflict-options";
+    for (const [side, label, buttonText, value] of [
+      ["local", "במחשב שלך", "שמור גרסה זו", conflict.local],
+      ["remote", "בענן (PythonAnywhere)", "קח גרסה זו", conflict.remote],
+    ]) {
+      const option = document.createElement("div");
+      const optionLabel = document.createElement("span");
+      const optionValue = document.createElement("span");
+      const button = document.createElement("button");
+      option.className = "conflict-option";
+      optionLabel.className = "conflict-option-label";
+      optionLabel.textContent = label;
+      optionValue.className = "conflict-value";
+      optionValue.textContent = formatConflictValue(value);
+      button.type = "button";
+      if (side === "remote") button.className = "edit";
+      button.textContent = buttonText;
+      button.addEventListener("click", () => resolveConflicts({ [conflict.word]: side }));
+      option.append(optionLabel, optionValue, button);
+      options.append(option);
+    }
+    item.append(word, options);
+    conflictList.append(item);
+  }
+}
+
+async function resolveConflicts(choices) {
+  const buttons = syncConflicts.querySelectorAll("button");
+  for (const button of buttons) button.disabled = true;
+  showStatus(conflictsStatus, "שומר את הבחירה ומסנכרן...", false);
+  try {
+    const result = await request("/api/dictionary/sync-conflicts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ choices }),
+    });
+    renderDictionarySyncStatus(result.dictionarySync);
+    renderDictionaryConflicts(result.dictionarySync);
+    const remaining = (result.dictionarySync.conflicts || []).length;
+    showStatus(
+      conflictsStatus,
+      result.dictionarySync.state === "offline"
+        ? `הבחירה נשמרה, אך הסנכרון נכשל: ${result.dictionarySync.error}`
+        : remaining
+          ? `נותרו ${remaining} מילים לאישור.`
+          : "כל המילים אושרו והמילון סונכרן.",
+      result.dictionarySync.state === "offline"
+    );
+    await refreshDictionary();
+  } catch (error) {
+    showStatus(conflictsStatus, error.message, true);
+  } finally {
+    for (const button of syncConflicts.querySelectorAll("button")) button.disabled = false;
+  }
+}
+
+function resolveAllConflicts(side) {
+  if (!currentConflicts.length) return;
+  const message = side === "local"
+    ? `לשמור את הגרסה מהמחשב עבור כל ${currentConflicts.length} המילים?`
+    : `לקחת את הגרסה מהענן עבור כל ${currentConflicts.length} המילים?`;
+  if (!window.confirm(message)) return;
+  resolveConflicts(Object.fromEntries(currentConflicts.map((conflict) => [conflict.word, side])));
+}
+
+conflictsAllLocal.addEventListener("click", () => resolveAllConflicts("local"));
+conflictsAllRemote.addEventListener("click", () => resolveAllConflicts("remote"));
 
 async function refreshSystemStatus() {
   try {
@@ -238,6 +338,7 @@ async function refreshSystemStatus() {
       ? String(result.pendingCount)
       : "לא זמין";
     renderDictionarySyncStatus(result.dictionarySync);
+    renderDictionaryConflicts(result.dictionarySync);
     sendingIndicator.hidden = !result.sending;
     renderSendCountdown();
   } catch {

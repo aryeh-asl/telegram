@@ -92,7 +92,7 @@ test("initially seeds an empty cloud dictionary from the local dictionary", asyn
   });
 });
 
-test("first connection merges an existing cloud copy without dropping local entries", async (t) => {
+test("first connection holds overlapping words for approval, then merges", async (t) => {
   const local = {
     سفر: { transliteration: "סֵפֶר", translation: "טיול" },
     مدينة: { transliteration: "מַדִינָה", translation: "עיר" },
@@ -113,14 +113,27 @@ test("first connection merges an existing cloud copy without dropping local entr
   });
   t.after(sync.stop);
 
-  await sync.start();
+  const held = await sync.start();
 
+  assert.equal(held.state, "conflicts");
+  assert.deepEqual(held.conflicts, [
+    { word: "سفر", local: local.سفر, remote: cloudEntries.سفر },
+  ]);
+  assert.deepEqual(cloud.getEntries(), cloudEntries);
+  assert.deepEqual(JSON.parse(fs.readFileSync(files.dictionaryFile, "utf8")), local);
+  assert.equal(fs.existsSync(files.stateFile), false);
+  assert.equal(warnings.length, 1);
+
+  const status = await sync.resolveConflicts({ سفر: "remote" });
+
+  assert.equal(status.state, "synced");
+  assert.deepEqual(status.conflicts, []);
   assert.deepEqual(cloud.getEntries(), {
-    ...local,
+    سفر: cloudEntries.سفر,
+    مدينة: local.مدينة,
     كتاب: cloudEntries.كتاب,
   });
   assert.deepEqual(JSON.parse(fs.readFileSync(files.dictionaryFile, "utf8")), cloud.getEntries());
-  assert.equal(warnings.length, 1);
 });
 
 test("downloads remote edits to the local dictionary", async (t) => {
@@ -219,7 +232,7 @@ test("retries a cloud revision conflict with the latest remote dictionary", asyn
   });
 });
 
-test("local edits win same-word conflicts and are reported", async (t) => {
+test("same-word edits wait for approval and apply the chosen local copy", async (t) => {
   const base = { سفر: { transliteration: "סַפַר", translation: "נסיעה" } };
   const local = { سفر: { transliteration: "סֵפֶר", translation: "טיול" } };
   const remote = { سفر: { transliteration: "סַפַר", translation: "מסע" } };
@@ -235,11 +248,73 @@ test("local edits win same-word conflicts and are reported", async (t) => {
   });
   t.after(sync.stop);
 
-  const status = await sync.start();
+  const held = await sync.start();
+  assert.equal(held.state, "conflicts");
+  assert.deepEqual(cloud.getEntries(), remote);
+
+  // A second sync with the same conflict does not log it again.
+  await sync.syncNow();
+  assert.equal(warnings.length, 1);
+
+  await assert.rejects(sync.resolveConflicts({ سفر: "both" }), /must be "local" or "remote"/);
+  await assert.rejects(sync.resolveConflicts({ بيت: "local" }), /not waiting for approval/);
+
+  const status = await sync.resolveConflicts({ سفر: "local" });
 
   assert.equal(status.state, "synced");
   assert.deepEqual(cloud.getEntries(), local);
-  assert.equal(warnings.length, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(files.dictionaryFile, "utf8")), local);
+});
+
+test("a choice is not applied if the cloud value changed after it was shown", async (t) => {
+  const base = { سفر: { transliteration: "סַפַר", translation: "נסיעה" } };
+  const local = { سفر: { transliteration: "סֵפֶר", translation: "טיול" } };
+  const remote = { سفر: { transliteration: "סַפַר", translation: "מסע" } };
+  const newerRemote = { سفر: { transliteration: "סַפַר", translation: "מסע ארוך" } };
+  const files = createFiles(t, local, { revision: 2, entries: base });
+  const cloud = await createCloudServer(t, remote, 3);
+  const sync = createDictionaryCloudSync({
+    apiUrl: cloud.url,
+    token: "test-token",
+    intervalMs: 60_000,
+    logger: { error: assert.fail, warn() {} },
+    ...files,
+  });
+  t.after(sync.stop);
+
+  await sync.start();
+  cloud.setState(newerRemote, 4);
+  const status = await sync.resolveConflicts({ سفر: "local" });
+
+  assert.equal(status.state, "conflicts");
+  assert.deepEqual(status.conflicts, [
+    { word: "سفر", local: local.سفر, remote: newerRemote.سفر },
+  ]);
+  assert.deepEqual(cloud.getEntries(), newerRemote);
+});
+
+test("a word deleted on one side and edited on the other needs approval", async (t) => {
+  const base = { سفر: { transliteration: "סַפַר", translation: "נסיעה" } };
+  const remote = { سفر: { transliteration: "סַפַר", translation: "מסע" } };
+  const files = createFiles(t, {}, { revision: 2, entries: base });
+  const cloud = await createCloudServer(t, remote, 3);
+  const sync = createDictionaryCloudSync({
+    apiUrl: cloud.url,
+    token: "test-token",
+    intervalMs: 60_000,
+    logger: { error: assert.fail, warn() {} },
+    ...files,
+  });
+  t.after(sync.stop);
+
+  const held = await sync.start();
+  assert.deepEqual(held.conflicts, [{ word: "سفر", local: null, remote: remote.سفر }]);
+
+  const status = await sync.resolveConflicts({ سفر: "local" });
+
+  assert.equal(status.state, "synced");
+  assert.deepEqual(cloud.getEntries(), {});
+  assert.deepEqual(JSON.parse(fs.readFileSync(files.dictionaryFile, "utf8")), {});
 });
 
 test("mergeEntries preserves one-sided additions and removals", () => {

@@ -57,16 +57,23 @@ token over HTTPS.
 
 7. Restart the Telegram service. If the cloud database is empty, the local
    dictionary is uploaded on the first successful connection. If it already
-   contains entries, the first sync merges both copies, keeping cloud-only
-   entries and preferring local values for duplicate words. The local manager
-   reports whether the dictionary is synced, pending, or temporarily offline.
+   contains entries, the first sync merges both copies, keeping entries that
+   exist on only one side. Words that exist in both copies with different
+   values wait for your approval (see below). The local manager reports whether
+   the dictionary is synced, pending, waiting for approval, or temporarily
+   offline.
 
 ## Synchronization behavior
 
 - The cloud database is the shared source; the local JSON remains available for
   translation when the network is down.
-- Local and remote changes to different words are merged. If both copies edit
-  the same word before syncing, the local copy wins and the conflict is logged.
+- Local and remote changes to different words are merged automatically.
+- If both copies change the same word differently (including a deletion on one
+  side and an edit on the other), synchronization pauses and the local manager
+  page lists those words with both versions. Choose the computer's or the
+  cloud's version for each word, or for all of them at once; the chosen version
+  is saved on both sides. A choice is ignored if either version changes again
+  before it is applied, and the word is shown again with the new values.
 - A remote browser edit that races with another remote edit receives a conflict
   notice and reloads the newest revision before another attempt.
 - The sync-state JSON and SQLite database are local runtime data and are
