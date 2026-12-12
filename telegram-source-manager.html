@@ -191,6 +191,36 @@
         font: inherit;
       }
       .panel[hidden] { display: none; }
+      .sync-conflicts {
+        margin: 0 0 20px;
+        padding: 16px;
+        border: 1px solid #f0c36d;
+        border-radius: 10px;
+        background: #fff8e6;
+      }
+      .sync-conflicts[hidden] { display: none; }
+      .sync-conflicts h2 { margin: 0 0 6px; font-size: 1.15em; }
+      .sync-conflicts li { display: block; }
+      .conflict-word { font-weight: 650; font-size: 1.1em; }
+      .conflict-options {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-top: 8px;
+      }
+      .conflict-option {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px;
+        border: 1px solid #e8dcc0;
+        border-radius: 8px;
+        background: #fff;
+      }
+      .conflict-option-label { color: #58657b; font-size: 0.9em; }
+      .conflict-value { overflow-wrap: anywhere; }
+      #conflicts-status.error { color: #a52e3e; }
       @media (max-width: 540px) {
         body { margin: 20px auto; padding: 0 12px; }
         main { padding: 20px; }
@@ -200,6 +230,7 @@
         .settings-controls { flex-direction: column; }
         li { align-items: flex-start; }
         .dictionary-actions-inline { flex-direction: column; }
+        .conflict-options { grid-template-columns: 1fr; }
       }
     </style>
     <script src="/dictionary-sort.js" defer></script>
@@ -220,6 +251,16 @@
           <span id="sending-indicator" hidden>מתבצעת שליחה כרגע</span>
         </section>
       </div>
+      <section id="sync-conflicts" class="sync-conflicts" aria-labelledby="sync-conflicts-title" hidden>
+        <h2 id="sync-conflicts-title">מילים שהשתנו גם במחשב וגם בענן</h2>
+        <p>סנכרון המילון מושהה עד שתבחר, לכל מילה, איזו גרסה לשמור. הגרסה שתבחר תישמר גם במחשב וגם בענן.</p>
+        <div class="dictionary-actions">
+          <button id="conflicts-all-local" type="button">שמור את כל הגרסאות מהמחשב</button>
+          <button id="conflicts-all-remote" class="edit" type="button">קח את כל הגרסאות מהענן</button>
+        </div>
+        <p id="conflicts-status" role="status" aria-live="polite"></p>
+        <ul id="conflict-list"></ul>
+      </section>
       <div class="tab-list" role="tablist" aria-label="אזורי ניהול">
         <button id="groups-tab" type="button" role="tab" aria-selected="true"
           aria-controls="groups-panel">קבוצות מקור</button>

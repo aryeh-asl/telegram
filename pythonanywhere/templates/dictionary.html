@@ -4,13 +4,20 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token }}">
+    <meta name="can-edit" content="{{ 'true' if can_edit else 'false' }}">
     <title>המילון המשותף</title>
     <style>
       :root { color-scheme: light; font-family: "Segoe UI", Arial, sans-serif; color: #172033; background: #f4f6fb; }
       body { max-width: 900px; margin: 32px auto; padding: 0 16px; }
       main { padding: 24px; border: 1px solid #dfe4ee; border-radius: 14px; background: #fff; }
       header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .account-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+      .account-bar form { margin: 0; }
+      .account-bar a { color: #315ee8; }
+      .role-badge { padding: 3px 9px; border-radius: 999px; background: #eef2fd; color: #315ee8; font-size: 0.9em; }
+      .view-only-note { padding: 10px 12px; border-radius: 8px; background: #f3f5fa; }
       form.entry-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 20px 0; }
+      form.entry-form[hidden] { display: none; }
       form.entry-form label { display: grid; gap: 5px; }
       form.entry-form input { min-width: 0; padding: 10px; border: 1px solid #bac4d5; border-radius: 7px; font: inherit; }
       button { padding: 9px 13px; border: 0; border-radius: 7px; background: #315ee8; color: #fff; cursor: pointer; font: inherit; }
@@ -65,12 +72,21 @@
           <h1>המילון המשותף</h1>
           <p class="muted">עדכון שמור בענן יסתנכרן למחשב המקומי.</p>
         </div>
-        <form method="post" action="{{ url_for('logout') }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="secondary" type="submit">יציאה</button>
-        </form>
+        <div class="account-bar">
+          <span>מחובר כ-<strong>{{ user.username }}</strong></span>
+          <span class="role-badge">{{ role_label }}</span>
+          {% if is_admin %}<a href="{{ url_for('users_page') }}">ניהול משתמשים</a>{% endif %}
+          {% if not user.builtin %}<a href="{{ url_for('account') }}">החלפת סיסמה</a>{% endif %}
+          <form method="post" action="{{ url_for('logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="secondary" type="submit">יציאה</button>
+          </form>
+        </div>
       </header>
-      <form id="entry-form" class="entry-form">
+      {% if not can_edit %}
+      <p class="view-only-note">יש לך הרשאת צפייה בלבד. אפשר לחפש ולעיין במילון, אך לא לשנות אותו.</p>
+      {% endif %}
+      <form id="entry-form" class="entry-form"{% if not can_edit %} hidden{% endif %}>
         <input id="original-word" type="hidden">
         <label>מילה בערבית
           <input id="word" dir="rtl" autocomplete="off" required>

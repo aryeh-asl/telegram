@@ -22,7 +22,13 @@ function entriesEqual(first, second) {
   return JSON.stringify(stableValue(first)) === JSON.stringify(stableValue(second));
 }
 
-function mergeEntries(base, local, remote) {
+function sameValue(first, second) {
+  return entriesEqual({ value: first ?? null }, { value: second ?? null });
+}
+
+// Words edited differently on both sides are reported in `conflicts` unless
+// `resolutions` holds a choice made for exactly these local and remote values.
+function mergeEntries(base, local, remote, resolutions = {}) {
   const merged = {};
   const conflicts = [];
   const words = new Set([
@@ -48,9 +54,22 @@ function mergeEntries(base, local, remote) {
         hasLocal !== hasRemote ||
         (hasLocal && !entriesEqual({ value: local[word] }, { value: remote[word] }))
       ) {
-        conflicts.push(word);
+        const resolution = Object.prototype.hasOwnProperty.call(resolutions, word)
+          ? resolutions[word]
+          : null;
+        if (
+          resolution &&
+          sameValue(resolution.local, hasLocal ? local[word] : null) &&
+          sameValue(resolution.remote, hasRemote ? remote[word] : null)
+        ) {
+          takeLocal = resolution.choice === "local";
+        } else {
+          conflicts.push(word);
+          takeLocal = true;
+        }
+      } else {
+        takeLocal = true;
       }
-      takeLocal = true;
     } else if (!localChanged && remoteChanged) {
       takeLocal = false;
     } else if (!localChanged && !remoteChanged) {
@@ -101,6 +120,7 @@ function createDictionaryCloudSync({
   const baseUrl = enabled ? validateUrl(apiUrl) : "";
   let timer = null;
   let inFlight = null;
+  let resolutions = {};
   let status = {
     enabled,
     state: enabled ? "starting" : "disabled",
@@ -108,7 +128,22 @@ function createDictionaryCloudSync({
     lastSyncedAt: null,
     pendingChanges: false,
     error: null,
+    conflicts: [],
   };
+
+  // Merges, or stops the sync until the user chooses a side for every word
+  // that was changed differently on this computer and in the cloud.
+  function mergeOrHold(base, local, remote) {
+    const merged = mergeEntries(base, local, remote, resolutions);
+    if (!merged.conflicts.length) return merged;
+    const error = new Error("Dictionary sync is waiting for conflict approval.");
+    error.conflicts = merged.conflicts.map((word) => ({
+      word,
+      local: Object.prototype.hasOwnProperty.call(local, word) ? local[word] : null,
+      remote: Object.prototype.hasOwnProperty.call(remote, word) ? remote[word] : null,
+    }));
+    throw error;
+  }
 
   function readLocalEntries() {
     const entries = readTransliterationDictionaryEntries(dictionaryFile);
@@ -206,23 +241,17 @@ function createDictionaryCloudSync({
   async function pushWithConflictResolution(entries, base, revision) {
     let currentEntries = entries;
     let currentRevision = revision;
-    let accumulatedConflicts = [];
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const result = await request("PUT", {
+        return await request("PUT", {
           entries: currentEntries,
           expectedRevision: currentRevision,
         });
-        return { ...result, conflicts: accumulatedConflicts };
       } catch (error) {
         if (error.statusCode !== 409 || attempt === 2) throw error;
         const latest = await request("GET");
-        const merged = mergeEntries(base, entries, latest.entries);
-        currentEntries = merged.entries;
+        currentEntries = mergeOrHold(base, entries, latest.entries).entries;
         currentRevision = latest.revision;
-        accumulatedConflicts = [
-          ...new Set([...accumulatedConflicts, ...merged.conflicts]),
-        ];
       }
     }
     throw new Error("Could not synchronize dictionary after concurrent updates.");
@@ -240,12 +269,7 @@ function createDictionaryCloudSync({
           initial = await pushWithConflictResolution(local, {}, remote.revision);
         }
       } else {
-        const merged = mergeEntries({}, local, remote.entries);
-        if (merged.conflicts.length) {
-          logger.warn(
-            `Dictionary initial import kept local values for overlapping words: ${merged.conflicts.join(", ")}`
-          );
-        }
+        const merged = mergeOrHold({}, local, remote.entries);
         initial = entriesEqual(merged.entries, remote.entries)
           ? remote
           : await pushWithConflictResolution(
@@ -283,21 +307,15 @@ function createDictionaryCloudSync({
     }
 
     const merged = remoteChanged
-      ? mergeEntries(previous.entries, local, remote.entries)
+      ? mergeOrHold(previous.entries, local, remote.entries)
       : { entries: local, conflicts: [] };
     const result = entriesEqual(merged.entries, remote.entries)
-      ? { ...remote, conflicts: merged.conflicts }
+      ? remote
       : await pushWithConflictResolution(
           merged.entries,
           previous.entries,
           remote.revision
         );
-
-    if (merged.conflicts.length) {
-      logger.warn(
-        `Dictionary sync resolved simultaneous edits in favor of the local copy: ${merged.conflicts.join(", ")}`
-      );
-    }
 
     if (entriesEqual(readLocalEntries(), local)) {
       writeLocalEntries(result.entries);
@@ -317,10 +335,25 @@ function createDictionaryCloudSync({
       status.error = null;
       try {
         await synchronize();
+        resolutions = {};
+        status.conflicts = [];
         status.state = status.pendingChanges ? "pending" : "synced";
         status.lastSyncedAt = Date.now();
         if (wasOffline) logger.info("Dictionary cloud synchronization recovered.");
       } catch (error) {
+        if (error.conflicts) {
+          const words = error.conflicts.map((conflict) => conflict.word);
+          if (!entriesEqual(words, status.conflicts.map((conflict) => conflict.word))) {
+            logger.warn(
+              `Dictionary sync is waiting for your approval of overlapping words: ${words.join(", ")}`
+            );
+          }
+          status.state = "conflicts";
+          status.conflicts = error.conflicts;
+          status.pendingChanges = true;
+          return getStatus();
+        }
+        status.conflicts = [];
         status.state = "offline";
         status.error = error.message;
         status.pendingChanges = true;
@@ -351,11 +384,30 @@ function createDictionaryCloudSync({
     timer = null;
   }
 
-  function getStatus() {
-    return { ...status };
+  // choices: { word: "local" | "remote" } for words in status.conflicts.
+  // A choice applies only while both values still match what was shown.
+  async function resolveConflicts(choices) {
+    if (!choices || typeof choices !== "object" || Array.isArray(choices)) {
+      throw new Error("Conflict choices must be an object of word to \"local\" or \"remote\".");
+    }
+    const pending = new Map(status.conflicts.map((conflict) => [conflict.word, conflict]));
+    for (const [word, choice] of Object.entries(choices)) {
+      if (choice !== "local" && choice !== "remote") {
+        throw new Error(`Choice for "${word}" must be "local" or "remote".`);
+      }
+      const conflict = pending.get(word);
+      if (!conflict) throw new Error(`"${word}" is not waiting for approval.`);
+      resolutions[word] = { choice, local: conflict.local, remote: conflict.remote };
+    }
+    if (inFlight) await inFlight;
+    return syncNow();
   }
 
-  return { getStatus, start, stop, syncNow };
+  function getStatus() {
+    return { ...status, conflicts: status.conflicts.map((conflict) => ({ ...conflict })) };
+  }
+
+  return { getStatus, resolveConflicts, start, stop, syncNow };
 }
 
 module.exports = {

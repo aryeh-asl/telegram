@@ -57,16 +57,50 @@ token over HTTPS.
 
 7. Restart the Telegram service. If the cloud database is empty, the local
    dictionary is uploaded on the first successful connection. If it already
-   contains entries, the first sync merges both copies, keeping cloud-only
-   entries and preferring local values for duplicate words. The local manager
-   reports whether the dictionary is synced, pending, or temporarily offline.
+   contains entries, the first sync merges both copies, keeping entries that
+   exist on only one side. Words that exist in both copies with different
+   values wait for your approval (see below). The local manager reports whether
+   the dictionary is synced, pending, waiting for approval, or temporarily
+   offline.
+
+## Users and permissions
+
+Sign in with a username and password. Each user has one permission level:
+
+- **View only** (`viewer`): search and browse the dictionary; cannot change it.
+- **View and edit** (`editor`): also add, edit, approve, and delete words.
+- **Administrator** (`admin`): everything above, plus managing users.
+
+The built-in administrator always exists: username `admin` with the
+`DICTIONARY_ADMIN_PASSWORD` from the WSGI file. It is not stored in the
+database, so it can always get back in. Use it to open **Users** (ניהול
+משתמשים) and add the other users with an initial password of at least 10
+characters. Users can change their own password from the dictionary page.
+
+Permission changes and deleted users take effect immediately, also in
+browsers that are already signed in. Resetting a user's password signs out
+their other sessions. An administrator cannot demote or delete their own
+account; use another administrator or the built-in `admin`.
+
+User passwords are stored as salted hashes in the same SQLite database as the
+dictionary. The local Windows program still uses the separate API token and is
+not affected by users.
+
+To update an existing site: pull the repository in a PythonAnywhere Bash
+console, then click **Reload** in the Web tab. The users table is created
+automatically on the first request.
 
 ## Synchronization behavior
 
 - The cloud database is the shared source; the local JSON remains available for
   translation when the network is down.
-- Local and remote changes to different words are merged. If both copies edit
-  the same word before syncing, the local copy wins and the conflict is logged.
+- Local and remote changes to different words are merged automatically.
+- If both copies change the same word differently (including a deletion on one
+  side and an edit on the other), synchronization pauses and the local manager
+  page lists those words with both versions. Choose the computer's or the
+  cloud's version for each word, or for all of them at once; the chosen version
+  is saved on both sides. A choice is ignored if either version changes again
+  before it is applied, and the word is shown again with the new values.
 - A remote browser edit that races with another remote edit receives a conflict
   notice and reloads the newest revision before another attempt.
 - The sync-state JSON and SQLite database are local runtime data and are

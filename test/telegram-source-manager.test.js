@@ -356,3 +356,46 @@ test("serves the local page and accepts only same-origin source changes", async 
   assert.equal(dictionaryDeleteResponse.status, 200);
   assert.equal(entries.length, 0);
 });
+
+test("forwards dictionary sync conflict choices from the same origin only", async (t) => {
+  const received = [];
+  const server = await createSourceManagerServer({
+    port: 0,
+    pageFile: path.join(__dirname, "..", "telegram-source-manager.html"),
+    scriptFile: path.join(__dirname, "..", "telegram-source-manager-client.js"),
+    dictionarySortScriptFile: path.join(__dirname, "..", "dictionary-sort.js"),
+    resolveDictionaryConflicts: async (choices) => {
+      if (choices.بيت) throw new Error('"بيت" is not waiting for approval.');
+      received.push(choices);
+      return { enabled: true, state: "synced", conflicts: [] };
+    },
+  });
+  t.after(() => new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const post = (body, headers = { Origin: origin }) =>
+    fetch(`${origin}/api/dictionary/sync-conflicts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+
+  assert.equal((await post({ choices: { سفر: "local" } }, {})).status, 403);
+  assert.deepEqual(received, []);
+
+  const accepted = await post({ choices: { سفر: "remote" } });
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).dictionarySync.state, "synced");
+  assert.deepEqual(received, [{ سفر: "remote" }]);
+
+  const rejected = await post({ choices: { بيت: "local" } });
+  assert.equal(rejected.status, 400);
+  assert.match((await rejected.json()).error, /not waiting for approval/);
+
+  // Choosing a side for thousands of words at once must fit in one request.
+  const many = Object.fromEntries(
+    Array.from({ length: 3000 }, (_, index) => [`كلمة${index}`, "local"])
+  );
+  assert.equal((await post({ choices: many })).status, 200);
+});

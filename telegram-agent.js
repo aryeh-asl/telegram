@@ -706,6 +706,7 @@ async function main() {
       intervalMinutes,
       dictionarySync: dictionarySync.getStatus(),
     }),
+    resolveDictionaryConflicts: (choices) => dictionarySync.resolveConflicts(choices),
     updateIntervalMinutes: (value) => {
       intervalMinutes = saveIntervalMinutes(SETTINGS_FILE, value);
       nextSendAt = Date.now() + intervalMinutes * 60 * 1000;

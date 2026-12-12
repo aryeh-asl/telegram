@@ -125,7 +125,7 @@ function writeJson(response, statusCode, value) {
   response.end(JSON.stringify(value));
 }
 
-function readJsonBody(request) {
+function readJsonBody(request, maxBytes = 4096) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -139,7 +139,7 @@ function readJsonBody(request) {
     request.on("data", (chunk) => {
       if (settled) return;
       size += chunk.length;
-      if (size > 4096) {
+      if (size > maxBytes) {
         chunks.length = 0;
         rejectOnce(createRequestError(413, "הבקשה גדולה מדי."));
         request.resume();
@@ -189,6 +189,7 @@ function createSourceManagerServer({
   getIntervalMinutes,
   getSystemStatus,
   updateIntervalMinutes,
+  resolveDictionaryConflicts,
 }) {
   const server = http.createServer(async (request, response) => {
     const address = request.socket.remoteAddress;
@@ -322,6 +323,25 @@ function createSourceManagerServer({
         const body = await readJsonBody(request);
         const entry = await approveDictionaryEntry(body.word);
         writeJson(response, 200, { entry });
+        return;
+      }
+      if (request.method === "POST" && pathname === "/api/dictionary/sync-conflicts") {
+        if (!hasExpectedOrigin(request, expectedHost)) {
+          writeJson(response, 403, { error: "מקור הבקשה אינו מאושר." });
+          return;
+        }
+        if (typeof resolveDictionaryConflicts !== "function") {
+          writeJson(response, 404, { error: "סנכרון המילון אינו פעיל." });
+          return;
+        }
+        const body = await readJsonBody(request, 1024 * 1024);
+        let dictionarySync;
+        try {
+          dictionarySync = await resolveDictionaryConflicts(body.choices);
+        } catch (error) {
+          throw createRequestError(400, error.message);
+        }
+        writeJson(response, 200, { dictionarySync });
         return;
       }
       writeJson(response, 404, { error: "הדף המבוקש לא נמצא." });

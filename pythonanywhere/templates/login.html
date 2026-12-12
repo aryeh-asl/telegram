@@ -17,7 +17,10 @@
       <h1>מילון Telegram</h1>
       <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <label for="password">סיסמת מנהל</label>
+        <label for="username">שם משתמש</label>
+        <input id="username" name="username" type="text" autocomplete="username"
+          autocapitalize="none" spellcheck="false" value="{{ username or '' }}" required autofocus>
+        <label for="password">סיסמה</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required>
         <button type="submit">כניסה</button>
       </form>
