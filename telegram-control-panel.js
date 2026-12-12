@@ -436,6 +436,10 @@ function createSystemController({
         managerReady,
         managedByDashboard: hasTelegramChild,
         pendingCount: managerStatus ? managerStatus.pendingCount : null,
+        heldCount: managerStatus && Number.isInteger(managerStatus.heldCount)
+          ? managerStatus.heldCount
+          : 0,
+        heldUrl: `http://127.0.0.1:${managerPort}/held`,
         nextSendAt: managerStatus ? managerStatus.nextSendAt : null,
         sending: Boolean(managerStatus && managerStatus.sending),
       },

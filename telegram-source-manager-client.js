@@ -16,6 +16,7 @@ const sendCountdown = document.querySelector("#send-countdown");
 const pendingCount = document.querySelector("#pending-count");
 const dictionarySyncStatus = document.querySelector("#dictionary-sync-status");
 const sendingIndicator = document.querySelector("#sending-indicator");
+const heldLink = document.querySelector("#held-link");
 const syncConflicts = document.querySelector("#sync-conflicts");
 const conflictList = document.querySelector("#conflict-list");
 const conflictsStatus = document.querySelector("#conflicts-status");
@@ -407,6 +408,8 @@ async function refreshSystemStatus() {
     renderDictionarySyncStatus(result.dictionarySync);
     renderDictionaryConflicts(result.dictionarySync);
     sendingIndicator.hidden = !result.sending;
+    heldLink.hidden = !result.heldCount;
+    heldLink.textContent = `הודעות שנכשלו: ${result.heldCount || 0} (פתח בחלון נפרד)`;
     renderSendCountdown();
   } catch {
     nextSendAt = null;

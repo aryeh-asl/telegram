@@ -64,6 +64,7 @@
       }
       .send-status strong { color: #172033; }
       .send-status [hidden] { display: none; }
+      #held-link { color: #a52e3e; font-weight: 650; }
       form { display: flex; gap: 10px; margin: 24px 0 12px; }
       input {
         flex: 1;
@@ -249,6 +250,7 @@
           <span><strong>הודעות הממתינות לשליחה:</strong> <span id="pending-count">בודק...</span></span>
           <span><strong>סנכרון מילון:</strong> <span id="dictionary-sync-status">בודק...</span></span>
           <span id="sending-indicator" hidden>מתבצעת שליחה כרגע</span>
+          <a id="held-link" href="/held" target="_blank" rel="noopener" hidden></a>
         </section>
       </div>
       <section id="sync-conflicts" class="sync-conflicts" aria-labelledby="sync-conflicts-title" hidden>

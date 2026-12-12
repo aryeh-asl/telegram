@@ -405,9 +405,9 @@ async function deliverToDestinations({
   destinations,
   buildSupplement,
   saveProgress,
-  logger = console,
 }) {
   item.deliveries = item.deliveries || {};
+  const errors = [];
   let supplementChunks = null;
   for (const destination of destinations) {
     const delivery = item.deliveries[destination.key] || {};
@@ -440,17 +440,89 @@ async function deliverToDestinations({
       saveProgress();
     } catch (error) {
       if (!delivery.forwardedMessageId && isInvalidMessageIdError(error)) {
-        return { complete: false, invalidMessageError: error };
+        return { complete: false, invalidMessageError: error, errors };
       }
-      logger.error(
-        `שליחה אל "${destination.name}" נכשלה; תנוסה שוב בשליחה הבאה: ${error.message}`
-      );
+      errors.push({ destination: destination.name, message: error.message });
     }
   }
   return {
     complete: destinations.every((destination) => item.deliveries[destination.key].done),
     invalidMessageError: null,
+    errors,
   };
+}
+
+const HELD_TRANSLATION_UNAVAILABLE = "לא זמין. ההודעה נשלחה ללא תרגום.";
+
+// Stops a message that failed to send, so it waits for the user's decision
+// in the failed-messages window instead of being retried automatically.
+function holdPendingItem(item, errors, now = Date.now()) {
+  item.held = true;
+  item.problem = { at: now, errors };
+}
+
+function listHeldItems(pendingItems, destinations, transliterate) {
+  return pendingItems
+    .filter((item) => item.held)
+    .map((item) => ({
+      id: item.id,
+      source: item.source,
+      sourceUrl: item.sourceUrl || "",
+      text: item.text || "",
+      date: Number.isFinite(item.date) ? item.date * 1000 : null,
+      problem: item.problem || { at: null, errors: [] },
+      transliteration: item.text ? transliterate(item.text) : "",
+      deliveredTo: destinations
+        .filter((destination) => item.deliveries && item.deliveries[destination.key]
+          && item.deliveries[destination.key].done)
+        .map((destination) => destination.name),
+      waitingFor: destinations
+        .filter((destination) => !(item.deliveries && item.deliveries[destination.key]
+          && item.deliveries[destination.key].done))
+        .map((destination) => destination.name),
+    }));
+}
+
+// Applies the user's decision for a held message. Returns a short Hebrew
+// confirmation. "retry", "translation" and "no-translation" release the
+// message for the next scheduled send; "discard" removes it from the queue.
+function resolveHeldItem(state, { id, action, translation }, transliterate) {
+  const item = state.pendingItems.find((queued) => queued.id === id && queued.held);
+  if (!item) {
+    const error = new Error("ההודעה כבר אינה ממתינה להחלטה.");
+    error.statusCode = 404;
+    throw error;
+  }
+  const setSupplement = (text) => {
+    item.hebrewSupplementText = formatHebrewSupplement(transliterate(item.text || ""), text);
+    for (const delivery of Object.values(item.deliveries || {})) {
+      if (!delivery.done) delivery.sentChunks = 0;
+    }
+  };
+
+  if (action === "discard") {
+    state.pendingItems = state.pendingItems.filter((queued) => queued !== item);
+    state.seenIds.push(item.id);
+    return "ההודעה נמחקה מהתור ולא תישלח.";
+  }
+  if (action === "translation") {
+    const value = typeof translation === "string" ? translation.trim() : "";
+    if (!/\p{Script=Hebrew}/u.test(value) || value.length > 3000) {
+      const error = new Error("יש להזין תרגום בעברית (עד 3000 תווים).");
+      error.statusCode = 400;
+      throw error;
+    }
+    setSupplement(value);
+  } else if (action === "no-translation") {
+    setSupplement(HELD_TRANSLATION_UNAVAILABLE);
+  } else if (action !== "retry") {
+    const error = new Error("הפעולה שנבחרה אינה מוכרת.");
+    error.statusCode = 400;
+    throw error;
+  }
+  delete item.held;
+  delete item.problem;
+  return "ההודעה תישלח בשליחה הבאה.";
 }
 
 function formatHebrewSupplement(transliteration, translation) {
@@ -676,6 +748,7 @@ async function main() {
         sourceId,
         sourceUrl: link,
         messageId: message.id,
+        date: message.date,
         text: message.message || "",
       });
       try {
@@ -856,8 +929,20 @@ async function main() {
     approveDictionaryEntry: (word) =>
       approveDictionaryEntry(TRANSLITERATION_DICTIONARY_FILE, word),
     getIntervalMinutes: () => intervalMinutes,
+    listHeldMessages: () =>
+      listHeldItems(state.pendingItems, [...activeDestinations.values()], (text) =>
+        transliterateArabicToHebrew(text, loadTransliterationDictionary())
+      ),
+    resolveHeldMessage: (decision) => {
+      const message = resolveHeldItem(state, decision, (text) =>
+        transliterateArabicToHebrew(text, loadTransliterationDictionary())
+      );
+      saveState(state);
+      return message;
+    },
     getSystemStatus: () => ({
-      pendingCount: state.pendingItems.length,
+      pendingCount: state.pendingItems.filter((item) => !item.held).length,
+      heldCount: state.pendingItems.filter((item) => item.held).length,
       nextSendAt,
       sending,
       intervalMinutes,
@@ -894,6 +979,7 @@ async function main() {
     warnedNoDestinations = false;
     sending = true;
     let forwarded = 0;
+    let held = 0;
     const destinations = [...activeDestinations.values()];
     try {
       await dictionaryCollectionQueue;
@@ -903,7 +989,7 @@ async function main() {
 
         for (const item of group.items) {
           const pendingItem = state.pendingItems.find((queued) => queued.id === item.id);
-          if (!pendingItem) continue;
+          if (!pendingItem || pendingItem.held) continue;
           const context = `מקור "${pendingItem.source || group.sourceId}", הודעה ${item.messageId}`;
 
           try {
@@ -956,17 +1042,26 @@ async function main() {
               state.seenIds.push(item.id);
               saveState(state);
               forwarded++;
+            } else {
+              holdPendingItem(pendingItem, result.errors);
+              saveState(state);
+              held++;
             }
           } catch (error) {
-            console.error(
-              `שליחת ${context} נכשלה; ההודעה נשארה בתור לניסיון חוזר: ${error.message}`
-            );
+            holdPendingItem(pendingItem, [{ destination: "", message: error.message }]);
+            saveState(state);
+            held++;
           }
         }
       }
       if (forwarded) {
         console.log(
           `הועברו ${forwarded} הודעות אל ${destinations.length} קבוצות יעד, עם תעתיק ותרגום לעברית.`
+        );
+      }
+      if (held) {
+        console.log(
+          `${held} הודעות לא נשלחו ונעצרו. הן ממתינות להחלטתך בחלון "הודעות שנכשלו".`
         );
       }
     } catch (error) {
@@ -1001,7 +1096,7 @@ async function main() {
       }
     }
 
-    const line = formatCountdown(nextSendAt - Date.now(), state.pendingItems.length);
+    const line = formatCountdown(nextSendAt - Date.now(), state.pendingItems.filter((item) => !item.held).length);
     if (stdout.isTTY) {
       stdout.write(`\r${line.padEnd(100)}`);
     } else if (now - lastNonInteractiveUpdate >= 60000) {
@@ -1020,6 +1115,9 @@ if (require.main === module) {
 
 module.exports = {
   deliverToDestinations,
+  holdPendingItem,
+  listHeldItems,
+  resolveHeldItem,
   migrateLegacyDelivery,
   formatCountdown,
   formatHebrewSupplement,

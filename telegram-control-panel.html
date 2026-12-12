@@ -94,6 +94,8 @@
       .service-detail { min-height: 3em; margin: 12px 0; color: #58657b; overflow-wrap: anywhere; }
       .queue-status { min-height: 2em; font-weight: 600; color: #33415c; }
       .service-error { color: #b42332; }
+      .held-alert { display: block; margin: 0 0 12px; padding: 10px 12px; border: 1px solid #f0c36d; border-radius: 8px; background: #fff8e6; color: #7a4b00; font-weight: 600; text-decoration: none; }
+      .held-alert[hidden] { display: none; }
       .service-actions { display: flex; flex-wrap: wrap; gap: 8px; }
       .dictionary-card { margin-top: 14px; }
       .dictionary-count { font-size: 1.6rem; font-weight: 700; }
@@ -157,6 +159,7 @@
           </div>
           <p id="telegram-detail" class="service-detail"></p>
           <p id="telegram-queue" class="queue-status"></p>
+          <a id="held-link" class="held-alert" target="_blank" rel="noopener noreferrer" hidden></a>
           <div class="service-actions">
             <button type="button" data-action="/api/telegram/start">הפעל העברה</button>
             <button type="button" class="secondary" data-action="/api/telegram/stop">עצור העברה</button>
