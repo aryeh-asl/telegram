@@ -184,6 +184,7 @@ function createSourceManagerServer({
   controlPanelPort = 8764,
   pageFile,
   scriptFile,
+  iconFile = path.join(__dirname, "assets", "management-icon.ico"),
   dictionarySortScriptFile,
   listSources,
   addSource,
@@ -238,6 +239,22 @@ function createSourceManagerServer({
         response.end(page);
         return;
       }
+      if (request.method === "GET" && pathname === "/favicon.ico") {
+        try {
+          const icon = fs.readFileSync(iconFile);
+          response.writeHead(200, {
+            "Cache-Control": "max-age=86400",
+            "Content-Type": "image/x-icon",
+            "X-Content-Type-Options": "nosniff",
+          });
+          response.end(icon);
+        } catch {
+          response.writeHead(404);
+          response.end();
+        }
+        return;
+      }
+
       if (request.method === "GET" && pathname === "/telegram-source-manager-client.js") {
         const script = fs.readFileSync(scriptFile, "utf8");
         response.writeHead(200, {

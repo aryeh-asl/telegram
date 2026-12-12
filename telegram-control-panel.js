@@ -11,6 +11,7 @@ const {
 const PROJECT_DIRECTORY = __dirname;
 const CONTROL_PANEL_FILE = path.join(PROJECT_DIRECTORY, "telegram-control-panel.html");
 const CONTROL_SCRIPT_FILE = path.join(PROJECT_DIRECTORY, "telegram-control-panel-client.js");
+const CONTROL_ICON_FILE = path.join(PROJECT_DIRECTORY, "assets", "control-panel-icon.ico");
 const DICTIONARY_FILE = path.join(PROJECT_DIRECTORY, "transliteration-dictionary.json");
 const CONTROL_PORT = Number(process.env.TELEGRAM_CONTROL_PORT || 8764);
 const MANAGER_PORT = Number(process.env.TELEGRAM_MANAGER_PORT || 8765);
@@ -166,6 +167,7 @@ function createSystemController({
   host = "127.0.0.1",
   pageFile = CONTROL_PANEL_FILE,
   scriptFile = CONTROL_SCRIPT_FILE,
+  iconFile = CONTROL_ICON_FILE,
   probeTranslatorService = probeTranslator,
   probeManagerService = probeManager,
   readManagerStatus = readManagerSystemStatus,
@@ -466,6 +468,22 @@ function createSystemController({
       pathname = new URL(request.url, `http://${expectedHost}`).pathname;
     } catch {
       writeJson(response, 400, { error: "כתובת הבקשה אינה תקינה." });
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/favicon.ico") {
+      try {
+        const icon = fs.readFileSync(iconFile);
+        response.writeHead(200, {
+          "Cache-Control": "max-age=86400",
+          "Content-Type": "image/x-icon",
+          "X-Content-Type-Options": "nosniff",
+        });
+        response.end(icon);
+      } catch {
+        response.writeHead(404);
+        response.end();
+      }
       return;
     }
 
