@@ -67,23 +67,23 @@ function preservePendingSourceUrl(pendingItems, sourceId, sourceUrl) {
   return preservedCount;
 }
 
-function loadSourceUrls(filePath, environmentUrls, parseTelegramLink) {
+function loadSourceUrls(filePath, environmentUrls, parseTelegramLink, label = "קבוצות המקור") {
   let urls;
   if (fs.existsSync(filePath)) {
     let contents;
     try {
       contents = fs.readFileSync(filePath, "utf8");
     } catch (error) {
-      throw new Error(`לא ניתן לקרוא את רשימת קבוצות המקור: ${error.message}`);
+      throw new Error(`לא ניתן לקרוא את רשימת ${label}: ${error.message}`);
     }
 
     try {
       urls = JSON.parse(contents);
     } catch (error) {
-      throw new Error(`קובץ קבוצות המקור אינו JSON תקין: ${error.message}`);
+      throw new Error(`קובץ ${label} אינו JSON תקין: ${error.message}`);
     }
     if (!Array.isArray(urls)) {
-      throw new Error("קובץ קבוצות המקור חייב להכיל מערך של קישורי Telegram.");
+      throw new Error(`קובץ ${label} חייב להכיל מערך של קישורי Telegram.`);
     }
   } else {
     urls = environmentUrls;
@@ -181,6 +181,9 @@ function createSourceManagerServer({
   listSources,
   addSource,
   removeSource,
+  listDestinations,
+  addDestination,
+  removeDestination,
   listDictionary,
   addDictionaryEntry,
   updateDictionaryEntry,
@@ -249,6 +252,24 @@ function createSourceManagerServer({
       if (request.method === "GET" && pathname === "/api/sources") {
         writeJson(response, 200, { sources: listSources() });
         return;
+      }
+      if (pathname === "/api/destinations" && listDestinations) {
+        if (request.method === "GET") {
+          writeJson(response, 200, { destinations: listDestinations() });
+          return;
+        }
+        if (request.method === "POST" || request.method === "DELETE") {
+          if (!hasExpectedOrigin(request, expectedHost)) {
+            writeJson(response, 403, { error: "מקור הבקשה אינו מאושר." });
+            return;
+          }
+          const body = await readJsonBody(request);
+          const destination = request.method === "POST"
+            ? await addDestination(body.url)
+            : await removeDestination(body.url);
+          writeJson(response, 200, { destination });
+          return;
+        }
       }
       if (request.method === "GET" && pathname === "/api/settings") {
         writeJson(response, 200, { intervalMinutes: getIntervalMinutes() });

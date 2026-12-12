@@ -1,6 +1,7 @@
 .env
 telegram-state.json
 telegram-sources.json
+telegram-destinations.json
 telegram-word-suggestions.json
 telegram-settings.json
 .dictionary-sync-state.json

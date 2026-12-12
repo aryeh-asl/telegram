@@ -3,6 +3,11 @@ const sourceInput = document.querySelector("#source-url");
 const addSourceButton = document.querySelector("#add-button");
 const sourceStatus = document.querySelector("#status");
 const sourceList = document.querySelector("#source-list");
+const destinationForm = document.querySelector("#destination-form");
+const destinationInput = document.querySelector("#destination-url");
+const addDestinationButton = document.querySelector("#add-destination-button");
+const destinationStatus = document.querySelector("#destination-status");
+const destinationList = document.querySelector("#destination-list");
 const settingsForm = document.querySelector("#settings-form");
 const intervalMinutesInput = document.querySelector("#interval-minutes");
 const settingsSaveButton = document.querySelector("#settings-save-button");
@@ -160,11 +165,15 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
 }
 
 function renderSources(sources) {
-  sourceList.replaceChildren();
+  renderGroupList(sourceList, sources, "עדיין לא נוספו קבוצות מקור.", removeSource);
+}
+
+function renderGroupList(list, sources, emptyText, onRemove) {
+  list.replaceChildren();
   if (!sources.length) {
     const empty = document.createElement("li");
-    empty.textContent = "עדיין לא נוספו קבוצות מקור.";
-    sourceList.append(empty);
+    empty.textContent = emptyText;
+    list.append(empty);
     return;
   }
 
@@ -186,13 +195,71 @@ function renderSources(sources) {
     removeButton.className = "remove";
     removeButton.type = "button";
     removeButton.textContent = "הסר";
-    removeButton.addEventListener("click", () => removeSource(source));
+    removeButton.addEventListener("click", () => onRemove(source));
 
     details.append(name, url);
     item.append(details, removeButton);
-    sourceList.append(item);
+    list.append(item);
   }
 }
+
+async function refreshDestinations() {
+  const result = await request("/api/destinations");
+  renderGroupList(
+    destinationList,
+    result.destinations,
+    "עדיין לא נוספו קבוצות יעד. ההודעות נשמרות בתור עד שתוסיף אחת.",
+    removeDestination
+  );
+}
+
+async function removeDestination(destination) {
+  if (!window.confirm(`להפסיק לשלוח הודעות אל "${destination.name}"?`)) return;
+  showStatus(destinationStatus, "מסיר את קבוצת היעד...", false);
+  try {
+    await request("/api/destinations", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: destination.url }),
+    });
+    await refreshDestinations();
+    showStatus(destinationStatus, `השליחה אל "${destination.name}" הופסקה.`, false);
+  } catch (error) {
+    showStatus(destinationStatus, error.message, true);
+  }
+}
+
+destinationForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  let url = destinationInput.value.trim();
+  const username = url.match(/^@([A-Za-z0-9_]{5,})$/);
+  if (username) {
+    url = `https://t.me/${username[1]}`;
+  } else if (url && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+    url = `https://${url}`;
+  }
+
+  addDestinationButton.disabled = true;
+  showStatus(destinationStatus, "מצטרף לקבוצה ומוסיף אותה ליעדים...", false);
+  try {
+    const result = await request("/api/destinations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    destinationInput.value = "";
+    await refreshDestinations();
+    showStatus(
+      destinationStatus,
+      `"${result.destination.name}" נוספה. ההודעות הבאות יישלחו גם אליה.`,
+      false
+    );
+  } catch (error) {
+    showStatus(destinationStatus, error.message, true);
+  } finally {
+    addDestinationButton.disabled = false;
+  }
+});
 
 async function refreshSources() {
   const result = await request("/api/sources");
@@ -646,6 +713,7 @@ dictionaryCancelButton.addEventListener("click", () => {
 });
 
 refreshSources().catch((error) => showStatus(sourceStatus, error.message, true));
+refreshDestinations().catch((error) => showStatus(destinationStatus, error.message, true));
 refreshSettings().catch((error) => showStatus(settingsStatus, error.message, true));
 refreshDictionary().catch((error) => showStatus(dictionaryStatus, error.message, true));
 refreshSystemStatus();
