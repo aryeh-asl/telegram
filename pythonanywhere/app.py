@@ -5,7 +5,8 @@ import re
 import secrets
 import sqlite3
 import unicodedata
-from datetime import timedelta
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from flask import (
@@ -40,6 +41,63 @@ MIN_PASSWORD_LENGTH = 10
 # Compared against when a username does not exist, so a wrong username takes
 # as long to reject as a wrong password.
 UNKNOWN_USER_HASH = generate_password_hash(secrets.token_urlsafe(32))
+
+
+LOCAL_SYNC_ACTOR = {"username": "המחשב המקומי (סנכרון)", "role": "admin"}
+CHANGE_STATUS_LABELS = {
+    "pending": "ממתין לאישור",
+    "approved": "אושר",
+    "reverted": "בוטל",
+    "auto": "נרשם ללא צורך באישור",
+}
+
+try:
+    from zoneinfo import ZoneInfo
+
+    DISPLAY_TIMEZONE = ZoneInfo("Asia/Jerusalem")
+except Exception:  # pragma: no cover - missing tz database
+    DISPLAY_TIMEZONE = timezone.utc
+
+
+def format_time(value):
+    try:
+        moment = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return value or ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(DISPLAY_TIMEZONE).strftime("%d/%m/%Y %H:%M")
+
+
+def format_entry_value(value):
+    if value is None:
+        return "—"
+    if isinstance(value, str):
+        return f"תעתיק: {value}"
+    parts = [
+        f"תעתיק: {value.get('transliteration', '')}",
+        f"תרגום: {value.get('translation') or 'לא הוגדר'}",
+    ]
+    if value.get("approved") is False:
+        parts.append("לא מאושרת")
+    return " · ".join(parts)
+
+
+def change_kind(before, after):
+    if before is None:
+        return "נוספה"
+    if after is None:
+        return "נמחקה"
+    return "נערכה"
+
+
+def diff_entries(before, after):
+    words = sorted(set(before) | set(after))
+    return [
+        (word, before.get(word), after.get(word))
+        for word in words
+        if before.get(word) != after.get(word)
+    ]
 
 
 def validate_username(username):
@@ -217,6 +275,25 @@ def create_app(test_config=None):
             "role TEXT NOT NULL CHECK (role IN ('viewer', 'editor', 'admin')), "
             "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
         )
+        # One row per changed word. Rows saved together share a batch_id and
+        # are approved or reverted together (a rename is a delete plus an add).
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS dictionary_changes ("
+            "id INTEGER PRIMARY KEY, "
+            "batch_id TEXT NOT NULL, "
+            "word TEXT NOT NULL, "
+            "before_value TEXT, "
+            "after_value TEXT, "
+            "username TEXT NOT NULL, "
+            "status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'reverted', 'auto')), "
+            "created_at TEXT NOT NULL, "
+            "reviewed_by TEXT, "
+            "reviewed_at TEXT)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS dictionary_changes_status "
+            "ON dictionary_changes (status, batch_id)"
+        )
         connection.commit()
         return connection
 
@@ -250,7 +327,21 @@ def create_app(test_config=None):
         ).fetchone()
         return {"revision": row["revision"], "entries": json.loads(row["entries"])}
 
-    def write_state(entries, expected_revision):
+    def save_entries(connection, current, entries):
+        revision = current["revision"] + 1
+        connection.execute(
+            "UPDATE dictionary_state SET revision = ?, entries = ? WHERE id = 1",
+            (revision, json.dumps(entries, ensure_ascii=False, separators=(",", ":"))),
+        )
+        return {"revision": revision, "entries": entries}
+
+    def encode_value(value):
+        return None if value is None else json.dumps(value, ensure_ascii=False)
+
+    def decode_value(value):
+        return None if value is None else json.loads(value)
+
+    def write_state(entries, expected_revision, actor):
         connection = connect_database()
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -261,13 +352,136 @@ def create_app(test_config=None):
             if current["entries"] == entries:
                 connection.commit()
                 return current, True
-            revision = current["revision"] + 1
+            # Changes by editors wait for an administrator; changes by
+            # administrators and the local computer are only recorded.
+            status = "pending" if actor["role"] == "editor" else "auto"
+            batch_id = uuid.uuid4().hex
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            connection.executemany(
+                "INSERT INTO dictionary_changes "
+                "(batch_id, word, before_value, after_value, username, status, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (batch_id, word, encode_value(before), encode_value(after),
+                     actor["username"], status, now)
+                    for word, before, after in diff_entries(current["entries"], entries)
+                ],
+            )
+            state = save_entries(connection, current, entries)
+            connection.commit()
+            return state, True
+        finally:
+            connection.close()
+
+    def pending_words(connection=None):
+        """Words that currently exist and have a change waiting for review."""
+        own_connection = connection is None
+        connection = connection or connect_database()
+        try:
+            rows = connection.execute(
+                "SELECT word, username FROM dictionary_changes "
+                "WHERE status = 'pending' AND after_value IS NOT NULL ORDER BY id"
+            ).fetchall()
+        finally:
+            if own_connection:
+                connection.close()
+        pending = {}
+        for row in rows:
+            users = pending.setdefault(row["word"], [])
+            if row["username"] not in users:
+                users.append(row["username"])
+        return pending
+
+    def load_batches(where, parameters=(), limit=None):
+        connection = connect_database()
+        try:
+            batch_ids = [
+                row["batch_id"]
+                for row in connection.execute(
+                    "SELECT batch_id, MAX(id) AS last_id FROM dictionary_changes "
+                    f"WHERE {where} GROUP BY batch_id ORDER BY last_id DESC"
+                    + (f" LIMIT {int(limit)}" if limit else ""),
+                    parameters,
+                ).fetchall()
+            ]
+            batches = []
+            for batch_id in batch_ids:
+                rows = connection.execute(
+                    "SELECT * FROM dictionary_changes WHERE batch_id = ? ORDER BY id",
+                    (batch_id,),
+                ).fetchall()
+                first = rows[0]
+                batches.append({
+                    "id": batch_id,
+                    "username": first["username"],
+                    "status": first["status"],
+                    "status_label": CHANGE_STATUS_LABELS[first["status"]],
+                    "created_at": format_time(first["created_at"]),
+                    "reviewed_by": first["reviewed_by"],
+                    "reviewed_at": format_time(first["reviewed_at"]) if first["reviewed_at"] else "",
+                    "changes": [
+                        {
+                            "word": row["word"],
+                            "kind": change_kind(decode_value(row["before_value"]),
+                                                decode_value(row["after_value"])),
+                            "before": format_entry_value(decode_value(row["before_value"])),
+                            "after": format_entry_value(decode_value(row["after_value"])),
+                        }
+                        for row in rows
+                    ],
+                })
+            return batches
+        finally:
+            connection.close()
+
+    def review_batch(batch_id, reviewer, revert):
+        """Approves or reverts one pending batch. Returns an error message or None."""
+        connection = connect_database()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT * FROM dictionary_changes WHERE batch_id = ? ORDER BY id",
+                (batch_id,),
+            ).fetchall()
+            if not rows:
+                connection.rollback()
+                return "השינוי לא נמצא."
+            if any(row["status"] != "pending" for row in rows):
+                connection.rollback()
+                return "השינוי כבר טופל."
+            if revert:
+                current = read_state(connection)
+                entries = dict(current["entries"])
+                for row in rows:
+                    if entries.get(row["word"]) != decode_value(row["after_value"]):
+                        connection.rollback()
+                        return (
+                            f'המילה "{row["word"]}" השתנתה שוב אחרי השינוי הזה. '
+                            "טפל קודם בשינוי המאוחר יותר, או ערוך את המילה ידנית."
+                        )
+                    before = decode_value(row["before_value"])
+                    if before is None:
+                        entries.pop(row["word"], None)
+                    else:
+                        entries[row["word"]] = before
+                try:
+                    entries = validate_entries(entries)
+                except ValueError as error:
+                    connection.rollback()
+                    return f"לא ניתן לבטל את השינוי: {error}"
+                save_entries(connection, current, entries)
             connection.execute(
-                "UPDATE dictionary_state SET revision = ?, entries = ? WHERE id = 1",
-                (revision, json.dumps(entries, ensure_ascii=False, separators=(",", ":"))),
+                "UPDATE dictionary_changes SET status = ?, reviewed_by = ?, reviewed_at = ? "
+                "WHERE batch_id = ?",
+                (
+                    "reverted" if revert else "approved",
+                    reviewer["username"],
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    batch_id,
+                ),
             )
             connection.commit()
-            return {"revision": revision, "entries": entries}, True
+            return None
         finally:
             connection.close()
 
@@ -314,7 +528,17 @@ def create_app(test_config=None):
             "role_label": ROLE_LABELS[user["role"]],
             "can_edit": ROLE_RANK[user["role"]] >= ROLE_RANK["editor"],
             "is_admin": user["role"] == "admin",
+            "pending_count": pending_batch_count() if user["role"] == "admin" else 0,
         }
+
+    def pending_batch_count():
+        connection = connect_database()
+        try:
+            return connection.execute(
+                "SELECT COUNT(DISTINCT batch_id) FROM dictionary_changes WHERE status = 'pending'"
+            ).fetchone()[0]
+        finally:
+            connection.close()
 
     def current_state():
         connection = connect_database()
@@ -323,7 +547,7 @@ def create_app(test_config=None):
         finally:
             connection.close()
 
-    def update_response():
+    def update_response(actor, browser=False):
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             return jsonify(error="נדרשת בקשת JSON תקינה."), 400
@@ -339,12 +563,14 @@ def create_app(test_config=None):
         except ValueError as error:
             return jsonify(error=str(error)), 400
 
-        state, updated = write_state(entries, expected_revision)
+        state, updated = write_state(entries, expected_revision, actor)
         if not updated:
             return jsonify(
                 error="המילון השתנה במקביל. טען את הגרסה העדכנית ונסה שוב.",
                 **state,
             ), 409
+        if browser:
+            return jsonify(**state, pendingChanges=pending_words())
         return jsonify(state)
 
     @app.after_request
@@ -547,21 +773,62 @@ def create_app(test_config=None):
     def put_dictionary():
         if not api_authorized():
             return jsonify(error="נדרש מפתח API תקין."), 401
-        return update_response()
+        return update_response(LOCAL_SYNC_ACTOR)
 
     @app.get("/api/browser/dictionary")
     def get_browser_dictionary():
         if not browser_user():
             return jsonify(error="יש להתחבר כדי לצפות במילון."), 401
-        return jsonify(current_state())
+        return jsonify(**current_state(), pendingChanges=pending_words())
 
     @app.put("/api/browser/dictionary")
     def put_browser_dictionary():
         user = current_user()
         if user and ROLE_RANK[user["role"]] < ROLE_RANK["editor"]:
             return jsonify(error="להרשאה שלך יש צפייה בלבד. אין אפשרות לשנות את המילון."), 403
-        if not browser_user("editor", write=True):
+        user = browser_user("editor", write=True)
+        if not user:
             return jsonify(error="הבקשה אינה מאושרת או שפג תוקף האימות."), 403
-        return update_response()
+        return update_response(user, browser=True)
+
+    @app.get("/changes")
+    def changes_page():
+        user = browser_user("admin")
+        if not user:
+            return redirect(url_for("login")) if not current_user() else abort(403)
+        return render_template(
+            "changes.html",
+            pending=load_batches("status = 'pending'"),
+            history=load_batches("status != 'pending'", limit=100),
+            **page_context(user),
+        )
+
+    @app.post("/changes/<batch_id>/<action>")
+    def review_change(batch_id, action):
+        user = admin_action()
+        if action not in ("approve", "revert"):
+            abort(404)
+        error = review_batch(batch_id, user, revert=action == "revert")
+        if error:
+            flash(error, "error")
+        else:
+            flash("השינוי בוטל והמילה הוחזרה לקדמותה." if action == "revert" else "השינוי אושר.", "success")
+        return redirect(url_for("changes_page"))
+
+    @app.post("/changes/approve-all")
+    def approve_all_changes():
+        user = admin_action()
+        connection = connect_database()
+        try:
+            count = connection.execute(
+                "UPDATE dictionary_changes SET status = 'approved', reviewed_by = ?, reviewed_at = ? "
+                "WHERE status = 'pending'",
+                (user["username"], datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            ).rowcount
+            connection.commit()
+        finally:
+            connection.close()
+        flash(f"אושרו {count} שינויים." if count else "אין שינויים הממתינים לאישור.", "success")
+        return redirect(url_for("changes_page"))
 
     return app

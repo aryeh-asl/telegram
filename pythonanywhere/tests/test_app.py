@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import create_app
 
 
-class DictionaryAppTest(unittest.TestCase):
+class AppTestBase(unittest.TestCase):
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.app = create_app(
@@ -64,6 +64,9 @@ class DictionaryAppTest(unittest.TestCase):
             },
         )
 
+
+
+class UserManagementTest(AppTestBase):
     def test_viewer_can_read_but_not_change_the_dictionary(self):
         self.assertEqual(self.create_user("reader", "reader-password", "viewer").status_code, 302)
         self.assertEqual(self.login("reader", "reader-password").status_code, 302)
@@ -185,6 +188,9 @@ class DictionaryAppTest(unittest.TestCase):
         self.assertIn("boss", page)
         self.assertEqual(self.put_entries(self.page_csrf()).status_code, 200)
 
+
+
+class DictionaryAppTest(AppTestBase):
     def test_api_requires_token_and_uses_optimistic_revisions(self):
         self.assertEqual(self.client.get("/api/dictionary").status_code, 401)
         headers = {"Authorization": "Bearer " + "test-token-" * 4}
@@ -282,6 +288,126 @@ class DictionaryAppTest(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json["entries"]["سفر"]["approved"])
+
+
+class DictionaryChangeReviewTest(AppTestBase):
+    SAFAR = {"transliteration": "סַפַר", "translation": "נסיעה"}
+    SAFAR_EDITED = {"transliteration": "סַפַר", "translation": "מסע"}
+    BAYT = {"transliteration": "בֵּית", "translation": "בית"}
+
+    def setUp(self):
+        super().setUp()
+        self.create_user("writer", "writer-password", "editor")
+        self.writer = self.app.test_client()
+        self.login("writer", "writer-password", self.writer)
+        self.login("admin", "test-password")
+
+    def save(self, client, entries):
+        current = client.get("/api/browser/dictionary").json
+        return client.put(
+            "/api/browser/dictionary",
+            headers={"X-CSRF-Token": self.page_csrf(client)},
+            json={"expectedRevision": current["revision"], "entries": entries},
+        )
+
+    def pending_batch_ids(self):
+        page = self.client.get("/changes").get_data(as_text=True)
+        return re.findall(r'/changes/([0-9a-f]{32})/approve', page)
+
+    def review(self, batch_id, action):
+        return self.client.post(
+            f"/changes/{batch_id}/{action}", data={"csrf_token": self.page_csrf()}
+        )
+
+    def test_admin_changes_are_logged_without_review(self):
+        self.assertEqual(self.save(self.client, {"سفر": self.SAFAR}).status_code, 200)
+        self.assertEqual(self.pending_batch_ids(), [])
+        page = self.client.get("/changes").get_data(as_text=True)
+        self.assertIn("נרשם ללא צורך באישור", page)
+        self.assertIn("סַפַר", page)
+        self.assertEqual(self.client.get("/api/browser/dictionary").json["pendingChanges"], {})
+
+    def test_local_sync_changes_are_logged_without_review(self):
+        headers = {"Authorization": "Bearer " + "test-token-" * 4}
+        self.client.put("/api/dictionary", headers=headers,
+                        json={"expectedRevision": 0, "entries": {"سفر": self.SAFAR}})
+        self.assertEqual(self.pending_batch_ids(), [])
+        self.assertIn("המחשב המקומי", self.client.get("/changes").get_data(as_text=True))
+        # The local program's API response is unchanged.
+        self.assertNotIn("pendingChanges", self.client.get("/api/dictionary", headers=headers).json)
+
+    def test_editor_change_is_pending_shows_who_and_what_and_can_be_approved(self):
+        self.save(self.client, {"سفر": self.SAFAR})
+        saved = self.save(self.writer, {"سفر": self.SAFAR_EDITED, "بيت": self.BAYT})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json["pendingChanges"], {"بيت": ["writer"], "سفر": ["writer"]})
+        self.assertEqual(
+            self.writer.get("/api/browser/dictionary").json["pendingChanges"],
+            {"بيت": ["writer"], "سفر": ["writer"]},
+        )
+
+        home = self.client.get("/").get_data(as_text=True)
+        self.assertIn("שינויים לאישור (1)", home)
+        page = self.client.get("/changes").get_data(as_text=True)
+        self.assertIn("writer", page)
+        self.assertIn("נערכה", page)
+        self.assertIn("נוספה", page)
+        self.assertIn("תרגום: נסיעה", page)
+        self.assertIn("תרגום: מסע", page)
+
+        [batch_id] = self.pending_batch_ids()
+        self.assertEqual(self.review(batch_id, "approve").status_code, 302)
+        self.assertEqual(self.pending_batch_ids(), [])
+        state = self.client.get("/api/browser/dictionary").json
+        self.assertEqual(state["pendingChanges"], {})
+        self.assertEqual(state["entries"]["سفر"], self.SAFAR_EDITED)
+        self.review(batch_id, "revert")
+        self.assertIn("השינוי כבר טופל", self.client.get("/changes").get_data(as_text=True))
+
+    def test_revert_restores_edited_added_and_deleted_words(self):
+        self.save(self.client, {"سفر": self.SAFAR, "بيت": self.BAYT})
+        self.save(self.writer, {"سفر": self.SAFAR_EDITED, "كتاب": {"transliteration": "כִּתַאבּ", "translation": "ספר"}})
+        [batch_id] = self.pending_batch_ids()
+        revision_before = self.client.get("/api/browser/dictionary").json["revision"]
+
+        self.review(batch_id, "revert")
+
+        state = self.client.get("/api/browser/dictionary").json
+        self.assertEqual(state["entries"], {"سفر": self.SAFAR, "بيت": self.BAYT})
+        self.assertEqual(state["revision"], revision_before + 1)
+        self.assertEqual(state["pendingChanges"], {})
+        self.assertIn("בוטל", self.client.get("/changes").get_data(as_text=True))
+
+    def test_revert_refuses_when_the_word_changed_again(self):
+        self.save(self.client, {"سفر": self.SAFAR})
+        self.save(self.writer, {"سفر": self.SAFAR_EDITED})
+        first, = self.pending_batch_ids()
+        self.save(self.writer, {"سفر": {"transliteration": "סַפַר", "translation": "טיול"}})
+        later = [batch for batch in self.pending_batch_ids() if batch != first][0]
+
+        self.review(first, "revert")
+        page = self.client.get("/changes").get_data(as_text=True)
+        self.assertIn("השתנתה שוב", page)
+        self.assertEqual(len(self.pending_batch_ids()), 2)
+
+        self.review(later, "revert")
+        self.review(first, "revert")
+        self.assertEqual(self.client.get("/api/browser/dictionary").json["entries"], {"سفر": self.SAFAR})
+
+    def test_only_admins_review_and_approve_all(self):
+        self.save(self.writer, {"سفر": self.SAFAR})
+        [batch_id] = self.pending_batch_ids()
+        self.assertEqual(self.writer.get("/changes").status_code, 403)
+        denied = self.writer.post(f"/changes/{batch_id}/approve",
+                                  data={"csrf_token": self.page_csrf(self.writer)})
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.client.post(f"/changes/{batch_id}/approve").status_code, 403)
+
+        self.save(self.writer, {"سفر": self.SAFAR, "بيت": self.BAYT})
+        self.assertEqual(len(self.pending_batch_ids()), 2)
+        self.client.post("/changes/approve-all", data={"csrf_token": self.page_csrf()})
+        self.assertIn("אושרו 2 שינויים", self.client.get("/changes").get_data(as_text=True))
+        self.assertEqual(self.pending_batch_ids(), [])
 
 
 if __name__ == "__main__":

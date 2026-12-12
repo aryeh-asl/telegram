@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>שינויים במילון — המילון המשותף</title>
+{% include "_page_style.html" %}
+    <style>
+      .batch { margin: 12px 0; padding: 14px; border: 1px solid #dfe4ee; border-radius: 10px; }
+      .batch.pending { border-color: #8fd3a6; background: #f1fbf4; }
+      .batch-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+      .batch-actions { display: flex; gap: 8px; }
+      .batch-actions form { margin: 0; }
+      .change { margin-top: 10px; padding-top: 10px; border-top: 1px solid #e8ebf1; }
+      .change-word { font-weight: 700; }
+      .change-kind { padding: 2px 8px; border-radius: 999px; background: #eef2fd; color: #315ee8; font-size: 0.85em; }
+      .values { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin-top: 6px; overflow-wrap: anywhere; }
+      .values .before { color: #a52e3e; }
+      .values .after { color: #1f6b3f; }
+      .status { font-size: 0.9em; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>שינויים במילון</h1>
+        <a href="{{ url_for('home') }}">חזרה למילון</a>
+      </header>
+{% include "_flashes.html" %}
+      <p class="muted">
+        שינויים של משתמשים עם הרשאת "צפייה ועריכה" נכנסים למילון מיד ומסומנים בירוק עד שמנהל מאשר אותם.
+        "בטל שינוי" מחזיר את המילה למצבה לפני השינוי.
+      </p>
+
+      <header>
+        <h2>ממתינים לאישור ({{ pending|length }})</h2>
+        {% if pending %}
+        <form method="post" action="{{ url_for('approve_all_changes') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit">אשר הכל</button>
+        </form>
+        {% endif %}
+      </header>
+      {% if not pending %}<p>אין שינויים הממתינים לאישור.</p>{% endif %}
+      {% for batch in pending %}
+      <section class="batch pending">
+        <div class="batch-head">
+          <span><strong>{{ batch.username }}</strong> · {{ batch.created_at }}</span>
+          <div class="batch-actions">
+            <form method="post" action="{{ url_for('review_change', batch_id=batch.id, action='approve') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit">אשר</button>
+            </form>
+            <form method="post" action="{{ url_for('review_change', batch_id=batch.id, action='revert') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="remove" type="submit">בטל שינוי</button>
+            </form>
+          </div>
+        </div>
+        {% for change in batch.changes %}
+        <div class="change">
+          <span class="change-word">{{ change.word }}</span> <span class="change-kind">{{ change.kind }}</span>
+          <div class="values">
+            <span class="muted">לפני:</span><span class="before">{{ change.before }}</span>
+            <span class="muted">אחרי:</span><span class="after">{{ change.after }}</span>
+          </div>
+        </div>
+        {% endfor %}
+      </section>
+      {% endfor %}
+
+      <h2>היסטוריה (100 האחרונים)</h2>
+      {% if not history %}<p>עדיין אין היסטוריה.</p>{% endif %}
+      {% for batch in history %}
+      <section class="batch">
+        <div class="batch-head">
+          <span><strong>{{ batch.username }}</strong> · {{ batch.created_at }}</span>
+          <span class="status muted">{{ batch.status_label }}{% if batch.reviewed_by %} · {{ batch.reviewed_by }} · {{ batch.reviewed_at }}{% endif %}</span>
+        </div>
+        {% for change in batch.changes %}
+        <div class="change">
+          <span class="change-word">{{ change.word }}</span> <span class="change-kind">{{ change.kind }}</span>
+          <div class="values">
+            <span class="muted">לפני:</span><span class="before">{{ change.before }}</span>
+            <span class="muted">אחרי:</span><span class="after">{{ change.after }}</span>
+          </div>
+        </div>
+        {% endfor %}
+      </section>
+      {% endfor %}
+    </main>
+  </body>
+</html>

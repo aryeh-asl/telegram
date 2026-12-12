@@ -90,6 +90,25 @@ To update an existing site: pull the repository in a PythonAnywhere Bash
 console, then click **Reload** in the Web tab. The users table is created
 automatically on the first request.
 
+## Reviewing changes
+
+Every change to the dictionary is recorded with who made it, when, and the
+word's value before and after.
+
+- Changes by **view and edit** users take effect immediately but wait for an
+  administrator. Until then the word is highlighted green in the dictionary
+  (administrators also see who edited it), and **Changes to approve**
+  (שינויים לאישור) on the dictionary page shows how many are waiting.
+- On that page an administrator can **approve** a change or **revert** it,
+  which puts the word back as it was (a deleted word is restored, an added
+  word is removed). Words saved together, such as a rename, are approved or
+  reverted together.
+- A revert is refused if the word changed again afterwards; handle the later
+  change first, or edit the word by hand.
+- Changes by administrators and by the local computer's sync are recorded in
+  the history without needing approval.
+- Reverts reach the local computer through the normal sync.
+
 ## Synchronization behavior
 
 - The cloud database is the shared source; the local JSON remains available for
