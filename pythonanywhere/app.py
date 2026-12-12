@@ -593,6 +593,10 @@ def create_app(test_config=None):
             return redirect(url_for("login"))
         return render_template("dictionary.html", **page_context(user))
 
+    @app.route("/favicon.ico")
+    def favicon():
+        return redirect(url_for("static", filename="favicon-32.png"), code=301)
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
         if request.method == "GET":
