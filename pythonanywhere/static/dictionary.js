@@ -11,6 +11,7 @@ const searchInput = document.querySelector("#dictionary-search");
 const letterTabs = document.querySelector("#letter-tabs");
 const filterSummary = document.querySelector("#filter-summary");
 const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+const canEdit = document.querySelector('meta[name="can-edit"]').content === "true";
 const collator = new Intl.Collator("he", { sensitivity: "base" });
 let dictionaryState = { revision: 0, entries: {} };
 let selectedLetter = "all";
@@ -227,7 +228,8 @@ function renderEntries() {
     }
 
     actions.append(deleteButton);
-    item.append(details, actions);
+    if (canEdit) item.append(details, actions);
+    else item.append(details);
     entryList.append(item);
   }
 }

@@ -63,6 +63,33 @@ token over HTTPS.
    the dictionary is synced, pending, waiting for approval, or temporarily
    offline.
 
+## Users and permissions
+
+Sign in with a username and password. Each user has one permission level:
+
+- **View only** (`viewer`): search and browse the dictionary; cannot change it.
+- **View and edit** (`editor`): also add, edit, approve, and delete words.
+- **Administrator** (`admin`): everything above, plus managing users.
+
+The built-in administrator always exists: username `admin` with the
+`DICTIONARY_ADMIN_PASSWORD` from the WSGI file. It is not stored in the
+database, so it can always get back in. Use it to open **Users** (ניהול
+משתמשים) and add the other users with an initial password of at least 10
+characters. Users can change their own password from the dictionary page.
+
+Permission changes and deleted users take effect immediately, also in
+browsers that are already signed in. Resetting a user's password signs out
+their other sessions. An administrator cannot demote or delete their own
+account; use another administrator or the built-in `admin`.
+
+User passwords are stored as salted hashes in the same SQLite database as the
+dictionary. The local Windows program still uses the separate API token and is
+not affected by users.
+
+To update an existing site: pull the repository in a PythonAnywhere Bash
+console, then click **Reload** in the Web tab. The users table is created
+automatically on the first request.
+
 ## Synchronization behavior
 
 - The cloud database is the shared source; the local JSON remains available for

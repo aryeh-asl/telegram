@@ -1,0 +1,32 @@
+    <style>
+      :root { color-scheme: light; font-family: "Segoe UI", Arial, sans-serif; color: #172033; background: #f4f6fb; }
+      body { max-width: 900px; margin: 32px auto; padding: 0 16px; }
+      main { padding: 24px; border: 1px solid #dfe4ee; border-radius: 14px; background: #fff; }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      a { color: #315ee8; }
+      h2 { margin-top: 28px; }
+      input, select { padding: 9px; border: 1px solid #bac4d5; border-radius: 7px; font: inherit; min-width: 0; }
+      button { padding: 9px 13px; border: 0; border-radius: 7px; background: #315ee8; color: #fff; cursor: pointer; font: inherit; }
+      button.secondary { background: #58657b; }
+      button.remove { background: #a52e3e; }
+      .muted { color: #58657b; }
+      .flash { padding: 10px 12px; border-radius: 8px; }
+      .flash.success { background: #e8f6ee; color: #1f6b3f; }
+      .flash.error { background: #fbeaec; color: #a52e3e; }
+      .stack { display: grid; gap: 10px; max-width: 420px; }
+      .stack label { display: grid; gap: 5px; }
+      .row-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+      .row-form label { display: grid; gap: 5px; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { padding: 12px 6px; border-top: 1px solid #e8ebf1; text-align: right; vertical-align: top; }
+      td form { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
+      @media (max-width: 700px) {
+        body { margin: 12px auto; }
+        main { padding: 16px; }
+        header { align-items: flex-start; flex-direction: column; }
+        table, tbody, tr, td { display: block; }
+        thead { display: none; }
+        tr { border-top: 1px solid #e8ebf1; padding: 8px 0; }
+        td { border: 0; padding: 4px 0; }
+      }
+    </style>

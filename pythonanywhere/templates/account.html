@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>החשבון שלי — המילון המשותף</title>
+{% include "_page_style.html" %}
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>החשבון שלי</h1>
+        <a href="{{ url_for('home') }}">חזרה למילון</a>
+      </header>
+{% include "_flashes.html" %}
+      <p>מחובר כ-<strong>{{ user.username }}</strong> · הרשאה: {{ role_label }}</p>
+      {% if user.builtin %}
+      <p class="muted">את סיסמת המנהל המובנה מחליפים בהגדרות השרת (DICTIONARY_ADMIN_PASSWORD בקובץ ה-WSGI).</p>
+      {% else %}
+      <h2>החלפת סיסמה</h2>
+      <form class="stack" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>סיסמה נוכחית
+          <input name="current_password" type="password" autocomplete="current-password" required>
+        </label>
+        <label>סיסמה חדשה (לפחות {{ min_password_length }} תווים)
+          <input name="new_password" type="password" autocomplete="new-password"
+            minlength="{{ min_password_length }}" required>
+        </label>
+        <button type="submit">החלף סיסמה</button>
+      </form>
+      {% endif %}
+    </main>
+  </body>
+</html>
