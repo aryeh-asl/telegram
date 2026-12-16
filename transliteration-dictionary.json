@@ -28495,5 +28495,415 @@
     "transliteration": "אַרַהָבִי",
     "translation": "טרוריסט",
     "approved": false
+  },
+  "قلبنا": {
+    "transliteration": "קַלַבַןָ",
+    "translation": "הלב שלנו",
+    "approved": false
+  },
+  "يعينهم": {
+    "transliteration": "יַעַינַהֻם",
+    "translation": "הוא מינה אותם",
+    "approved": false
+  },
+  "للنازحين": {
+    "transliteration": "לַלַנָזַחִין",
+    "translation": "עבור העקורים",
+    "approved": false
+  },
+  "نزول": {
+    "transliteration": "נַזוּל",
+    "translation": "לרדת",
+    "approved": false
+  },
+  "المطر": {
+    "transliteration": "אַלְמַטַר",
+    "translation": "הגשם",
+    "approved": false
+  },
+  "كانا": {
+    "transliteration": "כָןָ",
+    "translation": "קאנה",
+    "approved": false
+  },
+  "أهبة": {
+    "transliteration": "אַהַבַהָ",
+    "translation": "ג'יימי",
+    "approved": false
+  },
+  "مدار": {
+    "transliteration": "מַדָר",
+    "translation": "מסלול",
+    "approved": false
+  },
+  "لشن": {
+    "transliteration": "לַשַן",
+    "translation": "לפעולה",
+    "approved": false
+  },
+  "تاكر": {
+    "transliteration": "תָכַר",
+    "translation": "טאקר",
+    "approved": false
+  },
+  "كارلسون": {
+    "transliteration": "כָרַלַסוּן",
+    "translation": "קרלסון",
+    "approved": false
+  },
+  "مارس": {
+    "transliteration": "מָרַס",
+    "translation": "מרץ",
+    "approved": false
+  },
+  "ضغوطًا": {
+    "transliteration": "ד׳ַע׳וּטַןאַ",
+    "translation": "לחץ",
+    "approved": false
+  },
+  "لتجديد": {
+    "transliteration": "לַתַג׳ַדִיד",
+    "translation": "חידוש",
+    "approved": false
+  },
+  "الشامل": {
+    "transliteration": "אַלְשָמַל",
+    "translation": "מקיף",
+    "approved": false
+  },
+  "ووفقًا": {
+    "transliteration": "ווּפַקַןאַ",
+    "translation": "אוקיי",
+    "approved": false
+  },
+  "جهود": {
+    "transliteration": "ג׳ַהוּד",
+    "translation": "מאמץ",
+    "approved": false
+  },
+  "أقوى": {
+    "transliteration": "אַקוּא",
+    "translation": "קשה יותר",
+    "approved": false
+  },
+  "تلك": {
+    "transliteration": "תַלַך",
+    "translation": "זה",
+    "approved": false
+  },
+  "سبقت": {
+    "transliteration": "סַבַקַת",
+    "translation": "לפני",
+    "approved": false
+  },
+  "يستجب": {
+    "transliteration": "יַסַתַג׳ַב",
+    "translation": "תשובה",
+    "approved": false
+  },
+  "عبربة": {
+    "transliteration": "עַבַרַבַהָ",
+    "translation": "צלב",
+    "approved": false
+  },
+  "نقلاً": {
+    "transliteration": "נַקַלַָן",
+    "translation": "לזוז",
+    "approved": false
+  },
+  "تشير": {
+    "transliteration": "תַשִיר",
+    "translation": "היא..",
+    "approved": false
+  },
+  "استعداد": {
+    "transliteration": "אַסַתַעַדָד",
+    "translation": "מוכן",
+    "approved": false
+  },
+  "عاميحي": {
+    "transliteration": "עָמַיחִי",
+    "translation": "משמעות",
+    "approved": false
+  },
+  "شتاين": {
+    "transliteration": "שַתָיַן",
+    "translation": "שטיין",
+    "approved": false
+  },
+  "أقل": {
+    "transliteration": "אַקַל",
+    "translation": "פחות",
+    "approved": false
+  },
+  "التهديد": {
+    "transliteration": "אַלְתַהַדִיד",
+    "translation": "איום",
+    "approved": false
+  },
+  "سيقدمها": {
+    "transliteration": "סַיקַדַמַהָ",
+    "translation": "הוא יציג את זה",
+    "approved": false
+  },
+  "لقائهما": {
+    "transliteration": "לַקָאַהֻםָ",
+    "translation": "פגוש אותם",
+    "approved": false
+  },
+  "تبحث": {
+    "transliteration": "תַבַחַת׳",
+    "translation": "תראה",
+    "approved": false
+  },
+  "الأشغال": {
+    "transliteration": "אַלְאַשַע׳ָל",
+    "translation": "עבודות עבודה",
+    "approved": false
+  },
+  "البنية": {
+    "transliteration": "אַלְבַנִיהָ",
+    "translation": "תשתיות",
+    "approved": false
+  },
+  "التحتية": {
+    "transliteration": "אַלְתַחַתִיהָ",
+    "translation": "תשתיות",
+    "approved": false
+  },
+  "والمنازل": {
+    "transliteration": "וָלְמַנָזַל",
+    "translation": "בתים",
+    "approved": false
+  },
+  "السيد": {
+    "transliteration": "אַלְסִיד",
+    "translation": "אדוני הנשיא",
+    "approved": false
+  },
+  "نصر": {
+    "transliteration": "נַצַר",
+    "translation": "ניצחון",
+    "approved": false
+  },
+  "فقها": {
+    "transliteration": "פַקַהָ",
+    "translation": "קדימה",
+    "approved": false
+  },
+  "والوفد": {
+    "transliteration": "וָלוּפַד",
+    "translation": "והמשלחת",
+    "approved": false
+  },
+  "المرافق": {
+    "transliteration": "אַלְמַרָפַק",
+    "translation": "מתקנים",
+    "approved": false
+  },
+  "معالي": {
+    "transliteration": "מַעָלִי",
+    "translation": "אמא",
+    "approved": false
+  },
+  "عاهد": {
+    "transliteration": "עָהַד",
+    "translation": "הסכם",
+    "approved": false
+  },
+  "فائق": {
+    "transliteration": "פָאַק",
+    "translation": "סופר",
+    "approved": false
+  },
+  "بسيسو": {
+    "transliteration": "בַסַיסַו",
+    "translation": "באסו",
+    "approved": false
+  },
+  "لبحث": {
+    "transliteration": "לַבַחַת׳",
+    "translation": "למחקר",
+    "approved": false
+  },
+  "الواسعة": {
+    "transliteration": "אַלוּאַסַעַהָ",
+    "translation": "גדול",
+    "approved": false
+  },
+  "خلفها": {
+    "transliteration": "ח׳ַלַפַהָ",
+    "translation": "מאחוריה",
+    "approved": false
+  },
+  "ومخيمي": {
+    "transliteration": "וַמַח׳ַימִי",
+    "translation": "אחי",
+    "approved": false
+  },
+  "وجرى": {
+    "transliteration": "וַג׳ַרָ",
+    "translation": "נעשה",
+    "approved": false
+  },
+  "اللقاء": {
+    "transliteration": "אַלְלַקָא",
+    "translation": "להתראות",
+    "approved": false
+  },
+  "أولويات": {
+    "transliteration": "אוּלוּיָת",
+    "translation": "עדיפות",
+    "approved": false
+  },
+  "الرابطة": {
+    "transliteration": "אַלְרָבַטַהָ",
+    "translation": "",
+    "approved": false
+  },
+  "والمباني": {
+    "transliteration": "וָלְמַבָנִי",
+    "translation": "בניינים",
+    "approved": false
+  },
+  "المدمرة": {
+    "transliteration": "אַלְמַדַמַרַהָ",
+    "translation": "להרוס",
+    "approved": false
+  },
+  "لإدراجها": {
+    "transliteration": "לַאַדַרָג׳ַהָ",
+    "translation": "הכללה",
+    "approved": false
+  },
+  "الوزارة": {
+    "transliteration": "אַלוּזָרַהָ",
+    "translation": "משרד המשרד",
+    "approved": false
+  },
+  "ومتابعة": {
+    "transliteration": "וַמַתָבַעַהָ",
+    "translation": "עקבו אחרי",
+    "approved": false
+  },
+  "جزئياً": {
+    "transliteration": "ג׳ַזַאִיאַן",
+    "translation": "חלקית",
+    "approved": false
+  },
+  "بتمويل": {
+    "transliteration": "בַתַמוּיַל",
+    "translation": "מימון",
+    "approved": false
+  },
+  "ألماني": {
+    "transliteration": "אַלַמָנִי",
+    "translation": "גרמנית",
+    "approved": false
+  },
+  "بيانات": {
+    "transliteration": "בַיאַנָת",
+    "translation": "נתונים",
+    "approved": false
+  },
+  "حصر": {
+    "transliteration": "חַצַר",
+    "translation": "חשבון",
+    "approved": false
+  },
+  "مخيمي": {
+    "transliteration": "מַח׳ַימִי",
+    "translation": "המחנה שלי",
+    "approved": false
+  },
+  "التدخل": {
+    "transliteration": "אַלְתַדַח׳ַל",
+    "translation": "התערבות",
+    "approved": false
+  },
+  "الفوري": {
+    "transliteration": "אַלְפוּרִי",
+    "translation": "מיד",
+    "approved": false
+  },
+  "فور": {
+    "transliteration": "פוּר",
+    "translation": "פעם אחת",
+    "approved": false
+  },
+  "المشروطة": {
+    "transliteration": "אַלְמַשַרוּטַהָ",
+    "translation": "מצב",
+    "approved": false
+  },
+  "حضر": {
+    "transliteration": "חַד׳ַר",
+    "translation": "עירונית",
+    "approved": false
+  },
+  "البلدي": {
+    "transliteration": "אַלְבַלַדִי",
+    "translation": "העירייה",
+    "approved": false
+  },
+  "التخطيط": {
+    "transliteration": "אַלְתַח׳ַטִיט",
+    "translation": "תכנון",
+    "approved": false
+  },
+  "التنموي": {
+    "transliteration": "אַלְתַנַמוּי",
+    "translation": "התפתחות",
+    "approved": false
+  },
+  "والتعاون": {
+    "transliteration": "וָלְתַעָוַן",
+    "translation": "שיתוף פעולה",
+    "approved": false
+  },
+  "شيخة": {
+    "transliteration": "שַיח׳ַהָ",
+    "translation": "שי",
+    "approved": false
+  },
+  "قسم": {
+    "transliteration": "קַסַם",
+    "translation": "סעיף",
+    "approved": false
+  },
+  "وأ": {
+    "transliteration": "וַא",
+    "translation": "ו..",
+    "approved": false
+  },
+  "نائل": {
+    "transliteration": "נָאַל",
+    "translation": "",
+    "approved": false
+  },
+  "طاقم": {
+    "transliteration": "טָקַם",
+    "translation": "צוות",
+    "approved": false
+  },
+  "المختص": {
+    "transliteration": "אַלְמַח׳ַתַץ",
+    "translation": "תחרות",
+    "approved": false
+  },
+  "مديرية": {
+    "transliteration": "מַדַירִיהָ",
+    "translation": "מנהל",
+    "approved": false
+  },
+  "خريشة": {
+    "transliteration": "ח׳ַרַישַהָ",
+    "translation": "קרישנה",
+    "approved": false
+  },
+  "الإعمار": {
+    "transliteration": "אַלְאַעַמָר",
+    "translation": "שיקום מחדש",
+    "approved": false
   }
 }
