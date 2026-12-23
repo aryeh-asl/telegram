@@ -122,8 +122,13 @@ def validate_role(role):
     return role
 
 
+# An entry is one Arabic word or a phrase of up to this many words.
+MAX_PHRASE_WORDS = 8
+
+
 def normalize_arabic_word(word):
-    return DIACRITICS.sub("", unicodedata.normalize("NFC", word))
+    """Removes diacritics and treats any run of spaces as one space."""
+    return " ".join(DIACRITICS.sub("", unicodedata.normalize("NFC", word)).split())
 
 
 def is_arabic_character(character):
@@ -144,17 +149,21 @@ def validate_entries(entries):
         if (
             not isinstance(word, str)
             or not word
-            or any(character.isspace() for character in word)
+            or word != word.strip()
+            or len(word.split()) > MAX_PHRASE_WORDS
             or not any(is_arabic_character(character) for character in word)
             or any(
                 not (
                     unicodedata.category(character)[0] in ("L", "M")
                     or character == "\u0640"
                 )
-                for character in word
+                for character in "".join(word.split())
             )
         ):
-            raise ValueError(f"מפתח לא תקין במילון: {word!r}. יש להזין מילה אחת בערבית.")
+            raise ValueError(
+                f"מפתח לא תקין במילון: {word!r}. יש להזין מילה או ביטוי בערבית "
+                f"(עד {MAX_PHRASE_WORDS} מילים, מופרדות ברווח)."
+            )
 
         normalized = normalize_arabic_word(word)
         if not normalized or normalized in normalized_words:

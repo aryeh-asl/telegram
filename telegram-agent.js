@@ -23,6 +23,7 @@ const {
   approveDictionaryEntry,
   addTransliterationDictionaryEntry: addDictionaryEntry,
   addUnapprovedDictionaryEntry,
+  findDictionaryMatches,
   listTransliterationDictionaryEntries: listDictionaryEntries,
   loadTransliterationDictionary: loadDictionaryFromFile,
   normalizeArabicWord,
@@ -291,13 +292,14 @@ async function translateWithDictionary(
   const trailingWhitespace = text.match(/\s*$/u)[0];
   let translation = await translateSegment(text.trim());
 
+  // Dictionary words and phrases in the message, longest phrase first.
   const dictionaryWords = new Map();
-  for (const token of text.match(/[\p{L}\p{M}\u0640]+/gu) || []) {
-    if (!/\p{Script=Arabic}/u.test(token)) continue;
-    const key = normalizeArabicWord(token);
-    const entry = dictionary.get(key);
-    if (entry && entry.translation && !dictionaryWords.has(key)) {
-      dictionaryWords.set(key, { word: token, translation: entry.translation });
+  for (const match of findDictionaryMatches(text, dictionary, (entry) => Boolean(entry.translation))) {
+    if (!dictionaryWords.has(match.key)) {
+      dictionaryWords.set(match.key, {
+        word: match.text.replace(/\s+/gu, " "),
+        translation: match.entry.translation,
+      });
     }
   }
 
@@ -353,7 +355,18 @@ async function collectUnknownDictionaryWords(
     reportedWords = reportedUntranslatedWords,
   }
 ) {
-  const words = text.match(/[\p{L}\p{M}\u0640]+/gu) || [];
+  // Words inside a dictionary phrase that has a translation are covered by
+  // the phrase, so they are not added on their own.
+  const coveredRanges = findDictionaryMatches(
+    text,
+    dictionary,
+    (entry) => entry.approved !== false || Boolean(entry.translation)
+  ).filter((match) => match.wordCount > 1);
+  const words = [...text.matchAll(/[\p{L}\p{M}\u0640]+/gu)]
+    .filter((match) => !coveredRanges.some(
+      (range) => match.index >= range.start && match.index < range.end
+    ))
+    .map((match) => match[0]);
   const unknownWords = new Map();
   for (const word of words) {
     if (!/\p{Script=Arabic}/u.test(word)) continue;
@@ -600,16 +613,14 @@ function transliterateArabicToHebrew(text, dictionary = loadTransliterationDicti
   ) {
     correctionMarker += "\uE000";
   }
-  const correctedText = text.replace(
-    /[\p{L}\p{M}\u0640]+/gu,
-    (word) => {
-      if (!/\p{Script=Arabic}/u.test(word)) return word;
-      const correction = dictionary.get(normalizeArabicWord(word));
-      if (correction === undefined) return word;
-      usedDictionaryCorrection = true;
-      return correction.transliteration + correctionMarker;
-    }
-  );
+  let correctedText = "";
+  let position = 0;
+  for (const match of findDictionaryMatches(text, dictionary)) {
+    correctedText += text.slice(position, match.start) + match.entry.transliteration + correctionMarker;
+    position = match.end;
+    usedDictionaryCorrection = true;
+  }
+  correctedText += text.slice(position);
 
   let result = "";
   let hasArabicLetter = false;

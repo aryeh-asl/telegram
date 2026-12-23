@@ -95,7 +95,7 @@
       {% endif %}
       <form id="entry-form" class="entry-form"{% if not can_edit %} hidden{% endif %}>
         <input id="original-word" type="hidden">
-        <label>מילה בערבית
+        <label>מילה או ביטוי בערבית (עד 8 מילים)
           <input id="word" dir="rtl" autocomplete="off" required>
         </label>
         <label>תעתיק עברי מנוקד
@@ -111,7 +111,7 @@
       </form>
       <p id="status" role="status" aria-live="polite">טוען את המילון...</p>
       <label class="dictionary-search" for="dictionary-search">
-        חיפוש לפי מילה בערבית, תעתיק או תרגום
+        חיפוש לפי מילה או ביטוי בערבית, תעתיק או תרגום
         <input id="dictionary-search" type="search" dir="auto" autocomplete="off"
           placeholder="הקלד מילה לחיפוש">
       </label>

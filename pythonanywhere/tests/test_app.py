@@ -271,6 +271,29 @@ class DictionaryAppTest(AppTestBase):
         )
         self.assertEqual(saved.status_code, 200)
 
+    def put_api(self, entries, revision=0):
+        return self.client.put(
+            "/api/dictionary",
+            headers={"Authorization": "Bearer " + "test-token-" * 4},
+            json={"expectedRevision": revision, "entries": entries},
+        )
+
+    def test_accepts_phrases_of_up_to_eight_words(self):
+        entry = {"transliteration": "קֻוַּאת אלאִחְתִלַאל", "translation": "צה״ל"}
+        saved = self.put_api({"قوات الاحتلال": entry, "ا ب ت ث ج ح خ د": entry})
+        self.assertEqual(saved.status_code, 200)
+        self.assertIn("قوات الاحتلال", saved.json["entries"])
+
+        for key in ("ا ب ت ث ج ح خ د ذ", " قوات", "قوات ", "قوات-الاحتلال", "قوات, الاحتلال"):
+            response = self.put_api({key: entry}, revision=1)
+            self.assertEqual(response.status_code, 400, key)
+            self.assertIn("מילה או ביטוי", response.json["error"])
+
+    def test_rejects_the_same_phrase_with_other_spacing_or_diacritics(self):
+        entry = {"transliteration": "קֻוַּאת", "translation": "כוחות"}
+        response = self.put_api({"قوات الاحتلال": entry, "قُوَّات  الاحتلال": entry})
+        self.assertEqual(response.status_code, 400)
+
     def test_unapproved_entries_may_have_an_empty_translation(self):
         response = self.client.put(
             "/api/dictionary",

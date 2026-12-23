@@ -324,12 +324,12 @@
       <section id="dictionary-panel" class="panel" role="tabpanel"
         aria-labelledby="dictionary-tab" hidden>
         <h2>ניהול המילון</h2>
-        <p>כל ערך הוא מילה אחת בערבית, עם תעתיק מנוקד ותרגום לעברית. השינויים חלים על הודעות שיתורגמו מעתה, ללא הפעלה מחדש.</p>
+        <p>כל ערך הוא מילה או ביטוי בערבית (עד 8 מילים, מופרדות ברווח), עם תעתיק מנוקד ותרגום לעברית. כשביטוי מופיע בהודעה, הוא קודם למילים הבודדות שבו. השינויים חלים על הודעות שיתורגמו מעתה, ללא הפעלה מחדש.</p>
         <p>כוכבית (*) מסמנת ערך שעדיין לא אושר. אפשר לאשר אותו לאחר בדיקה.</p>
 
         <form id="dictionary-form" class="dictionary-form">
           <input id="dictionary-original-word" type="hidden">
-          <label for="dictionary-word">המילה בערבית</label>
+          <label for="dictionary-word">מילה או ביטוי בערבית</label>
           <input id="dictionary-word" type="text" dir="rtl" autocomplete="off" required>
           <label for="dictionary-transliteration">תעתיק עברי מנוקד</label>
           <input id="dictionary-transliteration" type="text" dir="rtl" autocomplete="off" required>
@@ -352,7 +352,7 @@
           </select>
         </div>
           <label class="dictionary-search" for="dictionary-search">
-            חיפוש לפי מילה בערבית, תעתיק או תרגום
+            חיפוש לפי מילה או ביטוי בערבית, תעתיק או תרגום
             <input id="dictionary-search" type="search" dir="auto" autocomplete="off"
               placeholder="הקלד מילה לחיפוש">
           </label>
