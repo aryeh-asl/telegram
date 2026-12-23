@@ -1,6 +1,6 @@
 # Arabic transliteration and translation dictionary
 
-Edit `transliteration-dictionary.json` as a JSON object. Each key is one Arabic word. Give it both a Hebrew-script transliteration and a Hebrew translation:
+Edit `transliteration-dictionary.json` as a JSON object. Each key is one Arabic word, or a phrase of up to 8 Arabic words separated by single spaces (for example `"قوات الاحتلال"`). Words and phrases match regardless of diacritics, and a phrase also matches when its words are separated by a line break in the message, but not by punctuation. When a message contains a phrase from the dictionary, the phrase is used before the single words inside it, for both the transliteration and the translation, and words inside a translated phrase are not collected as new unknown words. Give it both a Hebrew-script transliteration and a Hebrew translation:
 
 ```json
 {

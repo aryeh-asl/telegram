@@ -32,7 +32,10 @@ const hebrewLetterTransliterations = {
 };
 
 function normalizeWord(word) {
-  return word.normalize("NFC").replace(/[\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/gu, "");
+  return word.normalize("NFC")
+    .replace(/[\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
 }
 
 function normalizeSearchText(text) {
@@ -283,7 +286,7 @@ async function saveEntries(entries, successMessage) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const word = wordInput.value.trim();
+  const word = wordInput.value.trim().replace(/\s+/gu, " ");
   const entry = {
     transliteration: transliterationInput.value.trim(),
     translation: translationInput.value.trim(),

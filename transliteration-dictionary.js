@@ -1,7 +1,76 @@
 const fs = require("fs");
 
+// An entry is one Arabic word or a phrase of several words separated by spaces.
+const MAX_PHRASE_WORDS = 8;
+const ENTRY_KEY_PATTERN = /^[\p{L}\p{M}\u0640]+(?:\s+[\p{L}\p{M}\u0640]+)*$/u;
+const WORD_PATTERN = /[\p{L}\p{M}\u0640]+/gu;
+
+// Removes diacritics and tatweel, and treats any run of spaces as one space,
+// so a word or phrase matches however it is vowelled or spaced.
 function normalizeArabicWord(word) {
-  return word.normalize("NFC").replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/gu, "");
+  return word
+    .normalize("NFC")
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function normalizeEntrySpacing(word) {
+  return word.trim().replace(/\s+/gu, " ");
+}
+
+const phraseLengths = new WeakMap();
+function longestPhraseLength(dictionary) {
+  if (!phraseLengths.has(dictionary)) {
+    let longest = 1;
+    for (const key of dictionary.keys()) longest = Math.max(longest, key.split(" ").length);
+    phraseLengths.set(dictionary, longest);
+  }
+  return phraseLengths.get(dictionary);
+}
+
+// Finds dictionary words and phrases in a text, longest match first, from
+// left to right. A phrase matches only when its words are separated by
+// spaces or line breaks in the text. `accept` can skip entries, for example
+// those without a translation, so a shorter entry is used instead.
+function findDictionaryMatches(text, dictionary, accept = () => true) {
+  const words = [...text.matchAll(WORD_PATTERN)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  const longest = longestPhraseLength(dictionary);
+  const matches = [];
+  let index = 0;
+  while (index < words.length) {
+    let found = null;
+    for (let count = Math.min(longest, words.length - index); count >= 1; count--) {
+      let separatedBySpaces = true;
+      for (let next = index + 1; next < index + count; next++) {
+        if (!/^\s+$/u.test(text.slice(words[next - 1].end, words[next].start))) {
+          separatedBySpaces = false;
+          break;
+        }
+      }
+      if (!separatedBySpaces) continue;
+      const start = words[index].start;
+      const end = words[index + count - 1].end;
+      const phrase = text.slice(start, end);
+      if (!/\p{Script=Arabic}/u.test(phrase)) continue;
+      const key = normalizeArabicWord(phrase);
+      const entry = dictionary.get(key);
+      if (entry && accept(entry)) {
+        found = { start, end, text: phrase, key, entry, wordCount: count };
+        break;
+      }
+    }
+    if (found) {
+      matches.push(found);
+      index += found.wordCount;
+    } else {
+      index++;
+    }
+  }
+  return matches;
 }
 
 function parseTransliterationDictionary(entries) {
@@ -13,11 +82,14 @@ function parseTransliterationDictionary(entries) {
   for (const [word, entry] of Object.entries(entries)) {
     const normalizedWord = normalizeArabicWord(word);
     if (
-      !/^[\p{L}\p{M}\u0640]+$/u.test(word) ||
+      !ENTRY_KEY_PATTERN.test(word) ||
       !/\p{Script=Arabic}/u.test(word) ||
-      !normalizedWord
+      !normalizedWord ||
+      normalizedWord.split(" ").length > MAX_PHRASE_WORDS
     ) {
-      throw new Error(`מפתח לא תקין במילון התעתיק: "${word}". יש להזין מילה אחת בערבית.`);
+      throw new Error(
+        `מפתח לא תקין במילון התעתיק: "${word}". יש להזין מילה או ביטוי בערבית (עד ${MAX_PHRASE_WORDS} מילים, מופרדות ברווח).`
+      );
     }
 
     let transliteration;
@@ -110,7 +182,7 @@ function validateNewEntry(input) {
     throw error;
   }
 
-  const word = typeof input.word === "string" ? input.word.trim() : "";
+  const word = typeof input.word === "string" ? normalizeEntrySpacing(input.word) : "";
   try {
     const dictionary = parseTransliterationDictionary({
       [word]: {
@@ -315,6 +387,8 @@ function removeTransliterationDictionaryEntry(filePath, word) {
 }
 
 module.exports = {
+  MAX_PHRASE_WORDS,
+  findDictionaryMatches,
   addTransliterationDictionaryEntry,
   addUnapprovedDictionaryEntry,
   approveDictionaryEntry,
